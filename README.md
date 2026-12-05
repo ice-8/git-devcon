@@ -14,7 +14,7 @@ not help: the agent can rename `.git` and recreate it (verified experimentally).
     git-airlock run       # publish main, start container, `airlock pull`, start agent
     # agent commits, runs `airlock push`
     git-airlock in        # bundle -> verify -> quarantine repo -> strict fsck -> refs/remotes/airlock/agent/work
-    git-airlock review    # commits, stat, risk scan
+    git-airlock review    # commits, stat, risk scan, full diff (nothing is checked out)
     git-airlock merge     # refuses on BLOCK findings; --accept-risky after reading the diff
     git-airlock out       # publish new main for the agent
 

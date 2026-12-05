@@ -234,7 +234,7 @@ cmd_in() {
   rm -rf "$q" "$q.log"
   git log --oneline "$AIRLOCK_BASE..$ref" | head -20
   git diff --stat "$AIRLOCK_BASE...$ref" | tail -15
-  info "fetched into $ref. next: git-airlock review"
+  info "fetched into airlock/$AIRLOCK_BRANCH (a remote-tracking ref, not checked out). next: git-airlock review"
 }
 
 cmd_review() {
@@ -245,7 +245,8 @@ cmd_review() {
   git diff --stat "$AIRLOCK_BASE...$ref"
   info "== risk scan"
   risk_scan "$AIRLOCK_BASE" "$ref"
-  info "== $RISK_BLOCK blocking.  full diff: git diff $AIRLOCK_BASE...$ref"
+  info "== $RISK_BLOCK blocking"
+  git diff "$AIRLOCK_BASE...$ref"
 }
 
 cmd_merge() {
@@ -274,8 +275,8 @@ cmd_run() {
 }
 
 cmd_shell() {
-  need devcontainer; layout; repo_context; need_clone; dc_setup
-  devcontainer exec "${DC[@]}" "${DC_ENV[@]}" zsh -lc "cd '/workspace/$name' && exec zsh -l"
+  need devcontainer; layout; dc_setup
+  devcontainer exec "${DC[@]}" "${DC_ENV[@]}" bash -l
 }
 
 cmd_info() {
@@ -294,9 +295,9 @@ cmd_info() {
   info ""
   info "enter the container"
   info "  git-airlock run        start container + agent for the current project"
-  info "  git-airlock shell      zsh in the current project's dir inside the container"
-  info "  devcontainer exec --workspace-folder '$PROJECTS' --config '$DCCFG' zsh"
-  info "  docker exec -it \$(docker ps -q --filter \"label=devcontainer.local_folder=$PROJECTS\") zsh"
+  info "  git-airlock shell      bash in /workspace inside the container"
+  info "  devcontainer exec --workspace-folder '$PROJECTS' --config '$DCCFG' bash"
+  info "  docker exec -it -w /workspace \$(docker ps -q --filter \"label=devcontainer.local_folder=$PROJECTS\") bash"
   info "  VS Code: Dev Containers: Attach to Running Container (do not open the folder via 'Reopen in Container')"
   info ""
   info "agent clones: $(ls -1 "$PROJECTS" 2>/dev/null | grep -v '^CLAUDE.md$' | tr '\n' ' ')"
@@ -428,9 +429,9 @@ git-airlock $VERSION   (also: git airlock <cmd>)
 
   init                 once per project: agent clone + devcontainer; then prints info
   run                  publish base, start container, 'airlock pull', start the agent
-  shell                zsh inside the container, in this project's dir
+  shell                bash inside the container, in /workspace
   in                   fetch the agent's bundle (strict checks) into refs/remotes/airlock/$AIRLOCK_BRANCH
-  review               commits, stat, risk scan
+  review               commits, stat, risk scan, full diff
   merge [--accept-risky]
   out                  publish $AIRLOCK_BASE for the agent (after merge/push)
   info                 paths, devcontainer version, how to enter, pending bundles
