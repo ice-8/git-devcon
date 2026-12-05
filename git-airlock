@@ -144,17 +144,19 @@ dc_setup() {
 risk_scan() {
   local base=$1 ref=$2 f pat
   f=$(mktemp "${TMPDIR:-/tmp}/airlock-risk.XXXXXX")
-  git -c core.quotepath=off diff --name-only "$base...$ref" | while IFS= read -r p; do
+  # -z: unquoted names, so a '"' or tab in a path cannot dodge the patterns
+  git diff -z --name-only "$base...$ref" | while IFS= read -r -d '' p; do
     case "$p" in
       .devcontainer/*|*/.devcontainer/*|.devcontainer.json|.vscode/*|*/.vscode/*|.github/*|*/.github/*|\
       .gitlab-ci.yml|.circleci/*|.husky/*|.pre-commit-config.yaml|.gitattributes|*/.gitattributes|\
-      .gitmodules|*/.gitmodules|.git/*|*/.git/*|.envrc|*/.envrc|.npmrc|*/.npmrc|ansible.cfg|*/ansible.cfg|.terraformrc)
+      .gitmodules|*/.gitmodules|.git/*|*/.git/*|.envrc|*/.envrc|.npmrc|*/.npmrc|ansible.cfg|*/ansible.cfg|.terraformrc|\
+      .claude/*|*/.claude/*|.mcp.json|*/.mcp.json)
         printf 'BLOCK path     %s\n' "$p";;
       Makefile|*/Makefile|*.mk|Dockerfile*|*/Dockerfile*|docker-compose*|*/docker-compose*|package.json|*/package.json|*.sh|Jenkinsfile)
         printf 'look  path     %s\n' "$p";;
     esac
   done >> "$f"
-  git diff --raw --no-abbrev --no-renames "$base...$ref" | while IFS=$'\t' read -r meta p; do
+  git diff -z --raw --no-abbrev --no-renames "$base...$ref" | while IFS= read -r -d '' meta && IFS= read -r -d '' p; do
     case "$meta" in
       *" 120000 "*) printf 'BLOCK symlink  %s\n' "$p";;
       *" 160000 "*) printf 'BLOCK submodule %s\n' "$p";;
@@ -174,6 +176,7 @@ risk_scan() {
 # --------------------------------------------------------------- commands ---
 cmd_init() {
   need git; layout; repo_context
+  git rev-parse --verify -q HEAD >/dev/null || die "repository has no commits yet - make a first commit"
   git rev-parse --verify -q "refs/heads/$AIRLOCK_BASE" >/dev/null || die "no branch '$AIRLOCK_BASE' (set AIRLOCK_BASE)"
   if [ -f "$META/$name" ] && [ "$(cat "$META/$name")" != "$top" ]; then
     die "name clash: '$name' already belongs to $(cat "$META/$name")"
@@ -198,7 +201,9 @@ cmd_init() {
 
 cmd_out() {
   need git; layout; repo_context; need_clone
-  local tmp="$INBOX/.$name.$$.bundle"
+  # temp file in META (not mounted in the container), then rename(2) into the
+  # agent-writable inbox: never write through a path the agent can pre-plant
+  local tmp="$META/.$name.$$.bundle"
   git bundle create -q "$tmp" "refs/heads/$AIRLOCK_BASE"
   mv -f "$tmp" "$INBOX/$name.bundle"
   info "published $AIRLOCK_BASE ($(git rev-parse --short "refs/heads/$AIRLOCK_BASE")) for the agent"
@@ -305,7 +310,7 @@ cmd_info() {
 cmd_selftest() {
   set +e
   need git
-  T=$(mktemp -d "${TMPDIR:-/tmp}/airlock-selftest.XXXXXX")
+  T=$(mktemp -d "${TMPDIR:-/tmp}/airlock-selftest.XXXXXX") && [ -d "$T" ] || die "mktemp failed (check TMPDIR)"
   trap 'rm -rf "$T"' EXIT
   export HOME="$T/home" XDG_CONFIG_HOME="$T/xdg" AIRLOCK_HOME="$T/airlock" TMPDIR="$T"
   mkdir -p "$HOME"
@@ -356,6 +361,21 @@ cmd_selftest() {
   DI=$(al info 2>&1)
   if printf '%s\n' "$DI" | grep -q 'devcontainer exec' && printf '%s\n' "$DI" | grep -q 'tag    v0'; then ok "info shows how to enter + devcontainer source"; else bad "info output"; fi
 
+  mkdir -p "$C/.github/workflows" "$C/.claude"
+  echo 'run: x' > "$C/.github/workflows/ci\"x.yml"; echo '{}' > "$C/.claude/settings.json"
+  ln -s /etc/passwd "$C/link"; git -C "$C" add -A; git -C "$C" commit -qm tricky
+  agent push >/dev/null 2>&1; al in >/dev/null 2>&1; RV=$(al review 2>&1)
+  if printf '%s\n' "$RV" | grep -qF 'BLOCK path     .github/workflows/ci"x.yml'; then ok "review flags quoted path"; else bad "review flags quoted path"; fi
+  if printf '%s\n' "$RV" | grep -qF 'BLOCK path     .claude/settings.json'; then ok "review flags .claude"; else bad "review flags .claude"; fi
+  if printf '%s\n' "$RV" | grep -qF 'BLOCK symlink  link'; then ok "review flags symlink"; else bad "review flags symlink"; fi
+  echo keep > "$T/victim"; rm -f "$IN/proj.bundle"; ln -s "$T/victim" "$IN/proj.bundle"
+  al out >/dev/null 2>&1
+  check "out does not write through inbox symlink" test "$(cat "$T/victim")" = keep
+  check "out replaced the symlink"       test -f "$IN/proj.bundle" -a ! -L "$IN/proj.bundle"
+  git init -q "$T/empty"
+  EI=$(cd "$T/empty" && bash "$SELF" init 2>&1)
+  if printf '%s\n' "$EI" | grep -q 'first commit'; then ok "init on empty repo asks for a first commit"; else bad "init on empty repo message"; fi
+
   info "-- hostile agent clone"
   local h
   for h in pre-commit post-checkout post-merge pre-push pre-receive update post-update reference-transaction post-index-change fsmonitor-watchman; do
@@ -372,9 +392,10 @@ cmd_selftest() {
   if [ -e "$MARK" ]; then ok "control: planted hook fires if git runs in the clone"; else bad "control: hook did not fire - test proves nothing"; fi
   rm -f "$MARK"
   echo three > "$P/NOTES"; git -C "$P" add NOTES; git -C "$P" commit -qm notes
-  local c
+  local c a
   for c in in review merge out init info; do
-    check "host: $c" al $c; nomark "host: $c ran no clone code"
+    a=$c; [ "$c" = merge ] && a="merge --accept-risky"
+    check "host: $c" al $a; nomark "host: $c ran no clone code"
   done
 
   info "-- hostile bundles"
