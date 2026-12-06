@@ -150,9 +150,11 @@ risk_scan() {
       .devcontainer/*|*/.devcontainer/*|.devcontainer.json|.vscode/*|*/.vscode/*|.github/*|*/.github/*|\
       .gitlab-ci.yml|.circleci/*|.husky/*|.pre-commit-config.yaml|.gitattributes|*/.gitattributes|\
       .gitmodules|*/.gitmodules|.git/*|*/.git/*|.envrc|*/.envrc|.npmrc|*/.npmrc|ansible.cfg|*/ansible.cfg|.terraformrc|\
-      .claude/*|*/.claude/*|.mcp.json|*/.mcp.json)
+      .claude/*|*/.claude/*|.mcp.json|*/.mcp.json|.lfsconfig|*/.lfsconfig)
         printf 'BLOCK path     %s\n' "$p";;
-      Makefile|*/Makefile|*.mk|Dockerfile*|*/Dockerfile*|docker-compose*|*/docker-compose*|package.json|*/package.json|*.sh|Jenkinsfile)
+      Makefile|*/Makefile|*.mk|Dockerfile*|*/Dockerfile*|docker-compose*|*/docker-compose*|package.json|*/package.json|*.sh|Jenkinsfile|\
+      *.config.js|*.config.cjs|*.config.mjs|*.config.ts|*.eslintrc.js|*.eslintrc.cjs|conftest.py|*/conftest.py|setup.py|*/setup.py)
+        # "look": executed by IDE extensions/tooling as soon as they are on disk
         printf 'look  path     %s\n' "$p";;
     esac
   done >> "$f"
@@ -234,7 +236,10 @@ cmd_in() {
   rm -rf "$q" "$q.log"
   git log --oneline "$AIRLOCK_BASE..$ref" | head -20
   git diff --stat "$AIRLOCK_BASE...$ref" | tail -15
-  info "fetched into airlock/$AIRLOCK_BRANCH (a remote-tracking ref, not checked out). next: git-airlock review"
+  info "== risk scan"
+  risk_scan "$AIRLOCK_BASE" "$ref"
+  info "== $RISK_BLOCK blocking. fetched into airlock/$AIRLOCK_BRANCH (nothing checked out)"
+  info "next: git-airlock merge   (puts the changes in your working tree, uncommitted)"
 }
 
 cmd_review() {
@@ -261,8 +266,11 @@ cmd_merge() {
     printf 'git-airlock: %s blocking finding(s). Read the diff, then use --accept-risky.\n' "$RISK_BLOCK" >&2
     exit 3
   fi
-  git merge --no-ff --no-edit -m "Merge agent work from git-airlock ($name)" "$ref"
-  info "merged. test/push as usual, then: git-airlock out"
+  # --no-commit: changes land in the working tree/index for review in your IDE
+  git merge --no-ff --no-commit -m "Merge agent work from git-airlock ($name)" "$ref" || true
+  git rev-parse -q --verify MERGE_HEAD >/dev/null || return 0
+  info "agent changes are in your working tree, uncommitted (git status / your IDE)."
+  info "accept: git commit --no-edit, then git-airlock out      reject: git merge --abort"
 }
 
 cmd_run() {
@@ -354,6 +362,8 @@ cmd_selftest() {
   git -C "$P" checkout -q main
   check "merge --accept-risky"           al merge --accept-risky
   check "host has agent file"            test -f "$P/code.txt"
+  check "merge leaves changes uncommitted" sh -c "git -C '$P' diff --cached --name-only | grep -qx code.txt"
+  check "commit after review"            git -C "$P" commit -q --no-edit
   check "out"                            al out
   check "agent pull gets main"           agent pull
   check "agent main == host main"        test "$(git -C "$C" rev-parse main)" = "$(git -C "$P" rev-parse main)"
@@ -362,10 +372,12 @@ cmd_selftest() {
   DI=$(al info 2>&1)
   if printf '%s\n' "$DI" | grep -q 'devcontainer exec' && printf '%s\n' "$DI" | grep -q 'tag    v0'; then ok "info shows how to enter + devcontainer source"; else bad "info output"; fi
 
-  mkdir -p "$C/.github/workflows" "$C/.claude"
+  mkdir -p "$C/.github/workflows" "$C/.claude"; echo x > "$C/.lfsconfig"; echo x > "$C/eslint.config.js"
   echo 'run: x' > "$C/.github/workflows/ci\"x.yml"; echo '{}' > "$C/.claude/settings.json"
   ln -s /etc/passwd "$C/link"; git -C "$C" add -A; git -C "$C" commit -qm tricky
-  agent push >/dev/null 2>&1; al in >/dev/null 2>&1; RV=$(al review 2>&1)
+  agent push >/dev/null 2>&1; IO=$(al in 2>&1); RV=$(al review 2>&1)
+  if printf '%s\n' "$IO" | grep -qF 'BLOCK path     .lfsconfig'; then ok "in prints the risk scan (.lfsconfig)"; else bad "in prints the risk scan"; fi
+  if printf '%s\n' "$RV" | grep -qF 'look  path     eslint.config.js'; then ok "review flags eslint.config.js as look"; else bad "review flags eslint config"; fi
   if printf '%s\n' "$RV" | grep -qF 'BLOCK path     .github/workflows/ci"x.yml'; then ok "review flags quoted path"; else bad "review flags quoted path"; fi
   if printf '%s\n' "$RV" | grep -qF 'BLOCK path     .claude/settings.json'; then ok "review flags .claude"; else bad "review flags .claude"; fi
   if printf '%s\n' "$RV" | grep -qF 'BLOCK symlink  link'; then ok "review flags symlink"; else bad "review flags symlink"; fi
@@ -398,6 +410,7 @@ cmd_selftest() {
     a=$c; [ "$c" = merge ] && a="merge --accept-risky"
     check "host: $c" al $a; nomark "host: $c ran no clone code"
   done
+  git -C "$P" merge --abort >/dev/null 2>&1
 
   info "-- hostile bundles"
   local before after E blob sub tree cm
@@ -432,7 +445,7 @@ git-airlock $VERSION   (also: git airlock <cmd>)
   shell                bash inside the container, in /workspace
   in                   fetch the agent's bundle (strict checks) into refs/remotes/airlock/$AIRLOCK_BRANCH
   review               commits, stat, risk scan, full diff
-  merge [--accept-risky]
+  merge [--accept-risky]  put the agent's changes in your working tree, uncommitted
   out                  publish $AIRLOCK_BASE for the agent (after merge/push)
   info                 paths, devcontainer version, how to enter, pending bundles
   update-devcontainer  re-fetch .devcontainer from \$AIRLOCK_DC_REPO @ \$AIRLOCK_DC_TAG ($AIRLOCK_DC_TAG)
