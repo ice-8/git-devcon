@@ -13,27 +13,31 @@ not help: the agent can rename `.git` and recreate it (verified experimentally).
     git-airlock init      # once: clone (no remotes, branch agent/work) into ~/.git-airlock/projects/myproj
     git-airlock run       # publish main, start container, `airlock pull`, start agent
     # agent commits, runs `airlock push`
-    git-airlock in        # bundle -> verify -> quarantine repo -> strict fsck -> refs/remotes/airlock/agent/work
-    git-airlock review    # commits, stat, risk scan
-    git-airlock merge     # refuses on BLOCK findings; --accept-risky after reading the diff
+    git-airlock in        # bundle -> verify -> quarantine repo -> strict fsck -> airlock/agent/work, + risk scan
+    git-airlock review    # optional: commits, stat, risk scan, full diff in the terminal
+    git-airlock merge     # refuses on BLOCK findings (--accept-risky); otherwise the changes land in
+                          # your working tree UNCOMMITTED: review in git status / your IDE, then
+                          # `git commit --no-edit` or `git merge --abort`
     git-airlock out       # publish new main for the agent
 
 One container, workspace = `~/.git-airlock/projects`, one clone per project. Settings:
-AIRLOCK_HOME, AIRLOCK_BASE, AIRLOCK_BRANCH, AIRLOCK_IMAGE, AIRLOCK_AGENT_CMD, AIRLOCK_TRACE
-(env or `~/.config/git-airlock/config`).
+AIRLOCK_HOME, AIRLOCK_BASE, AIRLOCK_BRANCH, AIRLOCK_AGENT_CMD, AIRLOCK_DC_REPO, AIRLOCK_DC_TAG,
+AIRLOCK_MAX_BUNDLE_MB (environment variables).
 
 ## Threat model
 | Vector | Handling |
 |---|---|
-| Hooks/config in the agent clone | host never runs git there (`doctor` only parses config read-only) |
+| Hooks/config in the agent clone | host never runs git there |
 | Malicious tree (`.git` entry) in a bundle | quarantine bare repo + `fsckObjects` (plain bundle fetch does not fsck in git 2.43) |
 | Garbage/huge bundle | `bundle verify`, size cap |
 | Unreachable secrets copied into clone | `clone --no-local` copies reachable objects only |
-| Malicious content merged into main (.vscode, .devcontainer, CI, Makefile, symlinks, submodules, terraform local-exec ...) | risk scan, merge gate |
-| Agent exfiltrates over network / abuses mounts | NOT handled: container network is open; inbox is ro, outbox rw |
+| Malicious content merged into main (.vscode, .devcontainer, .claude, .mcp.json, .lfsconfig, CI, Makefile, symlinks, submodules, terraform local-exec ...) | risk scan (NUL-separated paths, so quoting tricks do not hide a file), merge gate |
+| Files that run by themselves once on disk (IDE settings/tasks, linter/test configs like eslint.config.js, conftest.py) | the gate runs BEFORE `merge` writes files: BLOCK for .vscode/.claude etc., "look" for linter/test configs. Everything else you run yourself is covered by your review |
+| Agent pre-plants symlinks in the inbox | host writes bundles in `meta/` (not mounted) and renames them into the inbox |
+| Agent exfiltrates over network | partly: the reference devcontainer's egress firewall; inbox, outbox and the helper are mounted rw (`devcontainer up --mount` has no readonly option we rely on) |
 
 ## Limitations
-- Docker/devcontainer parts (`run`, generated devcontainer.json, Claude volume ownership) are **untested**; `selftest` covers only git logic (39 checks incl. hostile clone and bundles).
+- `run` was seen working on macOS + Lima (virtiofs; uid 1000 in the container, mounts, env, egress firewall, `airlock pull`). Linux hosts with uid != 1000 are untested; `selftest` covers only git logic (46 checks incl. hostile clone and bundles).
 - Risk scan is a heuristic, not a substitute for reading the diff.
 - Bash 3.2 compatible; needs git, and docker + devcontainer CLI for `run`.
 
