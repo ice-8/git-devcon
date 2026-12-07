@@ -32,7 +32,7 @@ AIRLOCK_MAX_BUNDLE_MB (environment variables).
 | Garbage/huge bundle | `bundle verify`, size cap |
 | Unreachable secrets copied into clone | `clone --no-local` copies reachable objects only |
 | Malicious content merged into main (.vscode, .devcontainer, .claude, .mcp.json, .lfsconfig, CI, Makefile, symlinks, submodules, terraform local-exec ...) | risk scan (NUL-separated paths, so quoting tricks do not hide a file), merge gate |
-| Files that run by themselves once on disk (IDE settings/tasks, linter/test configs like eslint.config.js, conftest.py) | the gate runs BEFORE `merge` writes files: BLOCK for .vscode/.claude etc., "look" for linter/test configs. Everything else you run yourself is covered by your review |
+| Files that run by themselves once on disk (IDE settings/tasks, linter/test configs like eslint.config.js, conftest.py) | the gate runs BEFORE `merge` writes files: BLOCK for .vscode/.claude, linter/test configs etc. Everything else you run yourself is covered by your review |
 | Agent pre-plants symlinks in the inbox | host writes bundles in `meta/` (not mounted) and renames them into the inbox |
 | Agent exfiltrates over network | partly: the reference devcontainer's egress firewall; inbox, outbox and the helper are mounted rw (`devcontainer up --mount` has no readonly option we rely on) |
 
@@ -45,3 +45,11 @@ AIRLOCK_MAX_BUNDLE_MB (environment variables).
 - devcontainer = Anthropic's reference `.devcontainer` (Dockerfile + egress firewall) vendored at a pinned tag (`AIRLOCK_DC_TAG`), unmodified. git-airlock adds mounts/env via `devcontainer up --mount/--remote-env` (untested with a real Docker).
 - `git-airlock info` shows paths, devcontainer version and how to enter; printed after `init`.
 - Works as `git-airlock` or `git airlock`.
+
+## v0.3
+- `merge` leaves the agent's changes in your working tree uncommitted (review in `git status` / IDE,
+  then `git commit --no-edit` or `git merge --abort`); the risk gate runs before any file is written.
+- `in` prints the risk scan; `review` also shows the full diff; `shell` = bash in /workspace.
+- Risk scan: NUL-separated paths; BLOCK adds .claude/, .mcp.json, .lfsconfig, linter/test configs
+  (*.config.{js,cjs,mjs,ts}, .eslintrc.{js,cjs}, conftest.py, setup.py).
+- `out` writes the bundle outside the agent-writable inbox and renames it in.

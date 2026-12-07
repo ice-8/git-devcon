@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-VERSION="0.2.0"
+VERSION="0.3.0"
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
 AIRLOCK_HOME="${AIRLOCK_HOME:-$HOME/.git-airlock}"
@@ -150,11 +150,11 @@ risk_scan() {
       .devcontainer/*|*/.devcontainer/*|.devcontainer.json|.vscode/*|*/.vscode/*|.github/*|*/.github/*|\
       .gitlab-ci.yml|.circleci/*|.husky/*|.pre-commit-config.yaml|.gitattributes|*/.gitattributes|\
       .gitmodules|*/.gitmodules|.git/*|*/.git/*|.envrc|*/.envrc|.npmrc|*/.npmrc|ansible.cfg|*/ansible.cfg|.terraformrc|\
-      .claude/*|*/.claude/*|.mcp.json|*/.mcp.json|.lfsconfig|*/.lfsconfig)
-        printf 'BLOCK path     %s\n' "$p";;
-      Makefile|*/Makefile|*.mk|Dockerfile*|*/Dockerfile*|docker-compose*|*/docker-compose*|package.json|*/package.json|*.sh|Jenkinsfile|\
+      .claude/*|*/.claude/*|.mcp.json|*/.mcp.json|.lfsconfig|*/.lfsconfig|\
       *.config.js|*.config.cjs|*.config.mjs|*.config.ts|*.eslintrc.js|*.eslintrc.cjs|conftest.py|*/conftest.py|setup.py|*/setup.py)
-        # "look": executed by IDE extensions/tooling as soon as they are on disk
+        # incl. configs that IDE extensions/tooling execute as soon as they are on disk
+        printf 'BLOCK path     %s\n' "$p";;
+      Makefile|*/Makefile|*.mk|Dockerfile*|*/Dockerfile*|docker-compose*|*/docker-compose*|package.json|*/package.json|*.sh|Jenkinsfile)
         printf 'look  path     %s\n' "$p";;
     esac
   done >> "$f"
@@ -377,7 +377,7 @@ cmd_selftest() {
   ln -s /etc/passwd "$C/link"; git -C "$C" add -A; git -C "$C" commit -qm tricky
   agent push >/dev/null 2>&1; IO=$(al in 2>&1); RV=$(al review 2>&1)
   if printf '%s\n' "$IO" | grep -qF 'BLOCK path     .lfsconfig'; then ok "in prints the risk scan (.lfsconfig)"; else bad "in prints the risk scan"; fi
-  if printf '%s\n' "$RV" | grep -qF 'look  path     eslint.config.js'; then ok "review flags eslint.config.js as look"; else bad "review flags eslint config"; fi
+  if printf '%s\n' "$RV" | grep -qF 'BLOCK path     eslint.config.js'; then ok "review blocks eslint.config.js"; else bad "review flags eslint config"; fi
   if printf '%s\n' "$RV" | grep -qF 'BLOCK path     .github/workflows/ci"x.yml'; then ok "review flags quoted path"; else bad "review flags quoted path"; fi
   if printf '%s\n' "$RV" | grep -qF 'BLOCK path     .claude/settings.json'; then ok "review flags .claude"; else bad "review flags .claude"; fi
   if printf '%s\n' "$RV" | grep -qF 'BLOCK symlink  link'; then ok "review flags symlink"; else bad "review flags symlink"; fi
