@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# git-airlock - work with a coding agent without ever running git inside a
-# repository the agent can write to. Works as `git-airlock ...` and `git airlock ...`.
+# git-devcon - work with a coding agent without ever running git inside a
+# repository the agent can write to. Works as `git-devcon ...` and `git devcon ...`.
 #
 #   your repo  --out-->  inbox/<name>.bundle    (agent reads)
 #   your repo  <--in---  outbox/<name>.bundle   (agent writes)
@@ -13,19 +13,19 @@
 #
 set -euo pipefail
 
-VERSION="0.4.0"
+VERSION="0.5.0"
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
-AIRLOCK_HOME="${AIRLOCK_HOME:-$HOME/.git-airlock}"
-AIRLOCK_BASE="${AIRLOCK_BASE:-main}"            # branch you own
-AIRLOCK_BRANCH="${AIRLOCK_BRANCH:-agent/work}"  # branch the agent owns
-AIRLOCK_AGENT_CMD="${AIRLOCK_AGENT_CMD:-claude}"
-AIRLOCK_MAX_BUNDLE_MB="${AIRLOCK_MAX_BUNDLE_MB:-200}"
-AIRLOCK_DC_REPO="${AIRLOCK_DC_REPO:-https://github.com/anthropics/claude-code}"
-AIRLOCK_DC_TAG="${AIRLOCK_DC_TAG:-v2.1.337}"    # pinned upstream tag for .devcontainer/
+DEVCON_HOME="${DEVCON_HOME:-$HOME/.git-devcon}"
+DEVCON_BASE="${DEVCON_BASE:-main}"            # branch you own
+DEVCON_BRANCH="${DEVCON_BRANCH:-agent/work}"  # branch the agent owns
+DEVCON_AGENT_CMD="${DEVCON_AGENT_CMD:-claude}"
+DEVCON_MAX_BUNDLE_MB="${DEVCON_MAX_BUNDLE_MB:-200}"
+DEVCON_DC_REPO="${DEVCON_DC_REPO:-https://github.com/anthropics/claude-code}"
+DEVCON_DC_TAG="${DEVCON_DC_TAG:-v2.1.337}"    # pinned upstream tag for .devcontainer/
 
-die()  { printf 'git-airlock: %s\n' "$*" >&2; exit 1; }
-warn() { printf 'git-airlock: warning: %s\n' "$*" >&2; }
+die()  { printf 'git-devcon: %s\n' "$*" >&2; exit 1; }
+warn() { printf 'git-devcon: warning: %s\n' "$*" >&2; }
 info() { printf '%s\n' "$*"; }
 need() { command -v "$1" >/dev/null 2>&1 || die "'$1' not found in PATH"; }
 
@@ -36,13 +36,13 @@ valid_name() {
 }
 
 layout() {
-  case "$AIRLOCK_HOME" in /*) ;; *) die "AIRLOCK_HOME must be absolute";; esac
-  case "$AIRLOCK_HOME" in *\"*|*\\*|*,*|*[[:cntrl:]]*) die "AIRLOCK_HOME must not contain quotes, backslashes, commas or control chars";; esac
-  mkdir -p "$AIRLOCK_HOME"/projects "$AIRLOCK_HOME"/inbox "$AIRLOCK_HOME"/outbox \
-           "$AIRLOCK_HOME"/agent-bin "$AIRLOCK_HOME"/devcontainer "$AIRLOCK_HOME"/meta
-  AIRLOCK_HOME=$(cd "$AIRLOCK_HOME" && pwd -P)
-  PROJECTS="$AIRLOCK_HOME/projects"; INBOX="$AIRLOCK_HOME/inbox"; OUTBOX="$AIRLOCK_HOME/outbox"
-  AGENTBIN="$AIRLOCK_HOME/agent-bin"; DCDIR="$AIRLOCK_HOME/devcontainer"; META="$AIRLOCK_HOME/meta"
+  case "$DEVCON_HOME" in /*) ;; *) die "DEVCON_HOME must be absolute";; esac
+  case "$DEVCON_HOME" in *\"*|*\\*|*,*|*[[:cntrl:]]*) die "DEVCON_HOME must not contain quotes, backslashes, commas or control chars";; esac
+  mkdir -p "$DEVCON_HOME"/projects "$DEVCON_HOME"/inbox "$DEVCON_HOME"/outbox \
+           "$DEVCON_HOME"/agent-bin "$DEVCON_HOME"/devcontainer "$DEVCON_HOME"/meta
+  DEVCON_HOME=$(cd "$DEVCON_HOME" && pwd -P)
+  PROJECTS="$DEVCON_HOME/projects"; INBOX="$DEVCON_HOME/inbox"; OUTBOX="$DEVCON_HOME/outbox"
+  AGENTBIN="$DEVCON_HOME/agent-bin"; DCDIR="$DEVCON_HOME/devcontainer"; META="$DEVCON_HOME/meta"
   DCCFG="$DCDIR/devcontainer.json"
 }
 
@@ -54,50 +54,50 @@ repo_context() {
   name=$(basename "$top"); valid_name "$name"
   dest="$PROJECTS/$name"
 }
-need_clone() { [ -d "$dest/.git" ] || die "no agent clone for '$name' - run 'git-airlock init'"; }
+need_clone() { [ -d "$dest/.git" ] || die "no agent clone for '$name' - run 'git-devcon init'"; }
 
 # ---------------------------------------------------- agent-side helper ----
 write_agent_helper() {
   {
     printf '#!/usr/bin/env bash\n'
-    printf ': "${AIRLOCK_BASE:=%s}" "${AIRLOCK_BRANCH:=%s}"\n' "$AIRLOCK_BASE" "$AIRLOCK_BRANCH"
+    printf ': "${DEVCON_BASE:=%s}" "${DEVCON_BRANCH:=%s}"\n' "$DEVCON_BASE" "$DEVCON_BRANCH"
     cat <<'AGENT'
-# airlock - runs INSIDE the container (installed by git-airlock)
-#   airlock pull   merge the human's latest base branch into your work branch
-#   airlock push   hand your commits to the human (bundle file)
+# devcon - runs INSIDE the container (installed by git-devcon)
+#   devcon pull   merge the human's latest base branch into your work branch
+#   devcon push   hand your commits to the human (bundle file)
 set -euo pipefail
-IN="${AIRLOCK_IN:-/airlock/in}"; OUT="${AIRLOCK_OUT:-/airlock/out}"
-top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "airlock: run inside a project dir" >&2; exit 1; }
+IN="${DEVCON_IN:-/devcon/in}"; OUT="${DEVCON_OUT:-/devcon/out}"
+top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "devcon: run inside a project dir" >&2; exit 1; }
 name=$(basename "$top"); cd "$top"
-[ "$(git branch --show-current)" = "$AIRLOCK_BRANCH" ] || { echo "airlock: switch to branch '$AIRLOCK_BRANCH'" >&2; exit 1; }
+[ "$(git branch --show-current)" = "$DEVCON_BRANCH" ] || { echo "devcon: switch to branch '$DEVCON_BRANCH'" >&2; exit 1; }
 case "${1:-}" in
   pull)
-    git diff --quiet && git diff --cached --quiet || { echo "airlock: commit first" >&2; exit 1; }
-    [ -f "$IN/$name.bundle" ] || { echo "airlock: no snapshot from the human yet" >&2; exit 1; }
-    git fetch -q --no-tags "$IN/$name.bundle" "+refs/heads/$AIRLOCK_BASE:refs/heads/$AIRLOCK_BASE"
-    git merge --no-edit "$AIRLOCK_BASE";;
+    git diff --quiet && git diff --cached --quiet || { echo "devcon: commit first" >&2; exit 1; }
+    [ -f "$IN/$name.bundle" ] || { echo "devcon: no snapshot from the human yet" >&2; exit 1; }
+    git fetch -q --no-tags "$IN/$name.bundle" "+refs/heads/$DEVCON_BASE:refs/heads/$DEVCON_BASE"
+    git merge --no-edit "$DEVCON_BASE";;
   push)
-    n=$(git rev-list --count "$AIRLOCK_BASE..$AIRLOCK_BRANCH")
-    [ "$n" -gt 0 ] || { echo "airlock: nothing to send"; exit 0; }
-    git diff --quiet && git diff --cached --quiet || echo "airlock: warning: uncommitted changes are NOT sent" >&2
+    n=$(git rev-list --count "$DEVCON_BASE..$DEVCON_BRANCH")
+    [ "$n" -gt 0 ] || { echo "devcon: nothing to send"; exit 0; }
+    git diff --quiet && git diff --cached --quiet || echo "devcon: warning: uncommitted changes are NOT sent" >&2
     tmp="$OUT/.$name.$$.bundle"
-    git bundle create -q "$tmp" "$AIRLOCK_BASE..$AIRLOCK_BRANCH"
+    git bundle create -q "$tmp" "$DEVCON_BASE..$DEVCON_BRANCH"
     mv -f "$tmp" "$OUT/$name.bundle"
-    echo "airlock: sent $n commit(s)";;
-  *) echo "usage: airlock {pull|push}" >&2; exit 2;;
+    echo "devcon: sent $n commit(s)";;
+  *) echo "usage: devcon {pull|push}" >&2; exit 2;;
 esac
 AGENT
-  } > "$AGENTBIN/airlock"
-  chmod 755 "$AGENTBIN/airlock"
+  } > "$AGENTBIN/devcon"
+  chmod 755 "$AGENTBIN/devcon"
 }
 
 write_workspace_notes() {
   [ -f "$PROJECTS/CLAUDE.md" ] && return 0
   cat > "$PROJECTS/CLAUDE.md" <<NOTES
-# git-airlock workspace
+# git-devcon workspace
 Each directory is an isolated clone of one project, with no remotes.
-- Work only on branch \`$AIRLOCK_BRANCH\`.
-- Start with \`airlock pull\` (merges the human's latest \`$AIRLOCK_BASE\`). Commit normally. Deliver with \`airlock push\`. There is no git push.
+- Work only on branch \`$DEVCON_BRANCH\`.
+- Start with \`devcon pull\` (merges the human's latest \`$DEVCON_BASE\`). Commit normally. Deliver with \`devcon push\`. There is no git push.
 - Never create, edit, move or recreate anything under \`.git/\`.
 - Changes to .devcontainer, .vscode, .github, CI, Makefiles, scripts or anything that executes code: list them explicitly in your final summary.
 - Never commit secrets.
@@ -108,32 +108,32 @@ NOTES
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 # Vendors Anthropic's reference .devcontainer (Dockerfile, firewall script,
-# devcontainer.json) at a pinned tag. Used unmodified; git-airlock only adds
+# devcontainer.json) at a pinned tag. Used unmodified; git-devcon only adds
 # mounts and env at `devcontainer up` time.
 dc_install() {
   need git
   local t sha
-  t=$(mktemp -d "${TMPDIR:-/tmp}/airlock-dc.XXXXXX")
-  git clone -q --depth 1 --branch "$AIRLOCK_DC_TAG" "$AIRLOCK_DC_REPO" "$t/r" 2>/dev/null \
-    || { rm -rf "$t"; die "cannot fetch $AIRLOCK_DC_REPO @ $AIRLOCK_DC_TAG"; }
+  t=$(mktemp -d "${TMPDIR:-/tmp}/devcon-dc.XXXXXX")
+  git clone -q --depth 1 --branch "$DEVCON_DC_TAG" "$DEVCON_DC_REPO" "$t/r" 2>/dev/null \
+    || { rm -rf "$t"; die "cannot fetch $DEVCON_DC_REPO @ $DEVCON_DC_TAG"; }
   sha=$(git -C "$t/r" rev-parse HEAD)
   [ -f "$t/r/.devcontainer/devcontainer.json" ] || { rm -rf "$t"; die "no .devcontainer/ in that tag"; }
   rm -rf "$DCDIR"; mkdir -p "$DCDIR"
   cp "$t/r/.devcontainer/"* "$DCDIR/"
-  { printf 'repo   %s\ntag    %s\ncommit %s\n' "$AIRLOCK_DC_REPO" "$AIRLOCK_DC_TAG" "$sha"
+  { printf 'repo   %s\ntag    %s\ncommit %s\n' "$DEVCON_DC_REPO" "$DEVCON_DC_TAG" "$sha"
     ( cd "$DCDIR" && sha256 -- * ); } > "$META/devcontainer.source"
   rm -rf "$t"
-  info "devcontainer: $AIRLOCK_DC_TAG (${sha%"${sha#???????}"}) -> $DCDIR"
+  info "devcontainer: $DEVCON_DC_TAG (${sha%"${sha#???????}"}) -> $DCDIR"
 }
 
 # arrays shared by up/exec (bash 3.2: only non-empty arrays are expanded)
 dc_setup() {
   DC=(--workspace-folder "$PROJECTS" --config "$DCCFG")
   DC_UP=("${DC[@]}"
-    --mount "type=bind,source=$INBOX,target=/airlock/in"
-    --mount "type=bind,source=$OUTBOX,target=/airlock/out"
-    --mount "type=bind,source=$AGENTBIN/airlock,target=/usr/local/bin/airlock")
-  DC_ENV=(--remote-env AIRLOCK_BASE="$AIRLOCK_BASE" --remote-env AIRLOCK_BRANCH="$AIRLOCK_BRANCH"
+    --mount "type=bind,source=$INBOX,target=/devcon/in"
+    --mount "type=bind,source=$OUTBOX,target=/devcon/out"
+    --mount "type=bind,source=$AGENTBIN/devcon,target=/usr/local/bin/devcon")
+  DC_ENV=(--remote-env DEVCON_BASE="$DEVCON_BASE" --remote-env DEVCON_BRANCH="$DEVCON_BRANCH"
     --remote-env GIT_AUTHOR_NAME=agent --remote-env GIT_AUTHOR_EMAIL=agent@localhost
     --remote-env GIT_COMMITTER_NAME=agent --remote-env GIT_COMMITTER_EMAIL=agent@localhost
     --remote-env GIT_CONFIG_COUNT=1 --remote-env GIT_CONFIG_KEY_0=safe.directory --remote-env "GIT_CONFIG_VALUE_0=*")
@@ -143,7 +143,7 @@ dc_setup() {
 # prints findings, sets RISK_BLOCK
 risk_scan() {
   local base=$1 ref=$2 f pat
-  f=$(mktemp "${TMPDIR:-/tmp}/airlock-risk.XXXXXX")
+  f=$(mktemp "${TMPDIR:-/tmp}/devcon-risk.XXXXXX")
   # -z: unquoted names, so a '"' or tab in a path cannot dodge the patterns
   git diff -z --name-only "$base...$ref" | while IFS= read -r -d '' p; do
     case "$p" in
@@ -179,7 +179,7 @@ risk_scan() {
 cmd_init() {
   need git; layout; repo_context
   git rev-parse --verify -q HEAD >/dev/null || die "repository has no commits yet - make a first commit"
-  git rev-parse --verify -q "refs/heads/$AIRLOCK_BASE" >/dev/null || die "no branch '$AIRLOCK_BASE' (set AIRLOCK_BASE)"
+  git rev-parse --verify -q "refs/heads/$DEVCON_BASE" >/dev/null || die "no branch '$DEVCON_BASE' (set DEVCON_BASE)"
   if [ -f "$META/$name" ] && [ "$(cat "$META/$name")" != "$top" ]; then
     die "name clash: '$name' already belongs to $(cat "$META/$name")"
   fi
@@ -190,11 +190,11 @@ cmd_init() {
   else
     [ -e "$dest" ] && die "$dest exists but is not a clone"
     # --no-local copies reachable objects only (no unreachable secrets)
-    git clone -q --no-local --single-branch --no-tags --branch "$AIRLOCK_BASE" "$top" "$dest"
+    git clone -q --no-local --single-branch --no-tags --branch "$DEVCON_BASE" "$top" "$dest"
     git -C "$dest" remote remove origin
-    git -C "$dest" switch -q -c "$AIRLOCK_BRANCH"
+    git -C "$dest" switch -q -c "$DEVCON_BRANCH"
     printf '%s' "$top" > "$META/$name"
-    info "created agent clone: $dest (branch $AIRLOCK_BRANCH, no remotes)"
+    info "created agent clone: $dest (branch $DEVCON_BRANCH, no remotes)"
   fi
   cmd_out
   info ""
@@ -206,78 +206,78 @@ cmd_out() {
   # temp file in META (not mounted in the container), then rename(2) into the
   # agent-writable inbox: never write through a path the agent can pre-plant
   local tmp="$META/.$name.$$.bundle"
-  git bundle create -q "$tmp" "refs/heads/$AIRLOCK_BASE"
+  git bundle create -q "$tmp" "refs/heads/$DEVCON_BASE"
   mv -f "$tmp" "$INBOX/$name.bundle"
-  info "published $AIRLOCK_BASE ($(git rev-parse --short "refs/heads/$AIRLOCK_BASE")) for the agent"
+  info "published $DEVCON_BASE ($(git rev-parse --short "refs/heads/$DEVCON_BASE")) for the agent"
   git diff --quiet && git diff --cached --quiet || warn "uncommitted changes are not published"
 }
 
 cmd_in() {
   local accept=0
-  case "${1:-}" in "") ;; --accept-risky) accept=1;; *) die "usage: git-airlock in [--accept-risky]";; esac
+  case "${1:-}" in "") ;; --accept-risky) accept=1;; *) die "usage: git-devcon in [--accept-risky]";; esac
   need git; layout; repo_context; need_clone
-  local b="$OUTBOX/$name.bundle" q ref="refs/remotes/airlock/$AIRLOCK_BRANCH"
+  local b="$OUTBOX/$name.bundle" q ref="refs/remotes/devcon/$DEVCON_BRANCH"
   [ -f "$b" ] || die "no bundle from the agent yet"
-  [ $(( $(wc -c < "$b") / 1048576 )) -le "$AIRLOCK_MAX_BUNDLE_MB" ] || die "bundle larger than ${AIRLOCK_MAX_BUNDLE_MB} MB"
+  [ $(( $(wc -c < "$b") / 1048576 )) -le "$DEVCON_MAX_BUNDLE_MB" ] || die "bundle larger than ${DEVCON_MAX_BUNDLE_MB} MB"
   git bundle verify "$b" >/dev/null 2>&1 || die "bundle failed verification (corrupt, or prerequisites missing)"
-  git bundle list-heads "$b" 2>/dev/null | grep -q " refs/heads/$AIRLOCK_BRANCH\$" \
-    || die "bundle has no refs/heads/$AIRLOCK_BRANCH"
+  git bundle list-heads "$b" 2>/dev/null | grep -q " refs/heads/$DEVCON_BRANCH\$" \
+    || die "bundle has no refs/heads/$DEVCON_BRANCH"
   # A bare bundle fetch does NOT fsck (a tree with a '.git' entry passes), so
   # unpack into a throw-away repo seeded with our base, then fetch strictly.
-  q=$(mktemp -d "${TMPDIR:-/tmp}/airlock-q.XXXXXX")
+  q=$(mktemp -d "${TMPDIR:-/tmp}/devcon-q.XXXXXX")
   if ! ( set -e
          git init -q --bare "$q"
-         git -C "$q" fetch -q --no-tags "$top" "refs/heads/$AIRLOCK_BASE:refs/heads/$AIRLOCK_BASE"
-         git -C "$q" fetch -q --no-tags "$b" "+refs/heads/$AIRLOCK_BRANCH:refs/heads/$AIRLOCK_BRANCH"
+         git -C "$q" fetch -q --no-tags "$top" "refs/heads/$DEVCON_BASE:refs/heads/$DEVCON_BASE"
+         git -C "$q" fetch -q --no-tags "$b" "+refs/heads/$DEVCON_BRANCH:refs/heads/$DEVCON_BRANCH"
          git -c transfer.fsckObjects=true -c fetch.fsckObjects=true \
-             fetch -q --no-tags --no-recurse-submodules "$q" "+refs/heads/$AIRLOCK_BRANCH:$ref"
+             fetch -q --no-tags --no-recurse-submodules "$q" "+refs/heads/$DEVCON_BRANCH:$ref"
        ) >"$q.log" 2>&1; then
     sed 's/^/  /' "$q.log" >&2; rm -rf "$q" "$q.log"
     die "bundle rejected; your repository was not changed"
   fi
   rm -rf "$q" "$q.log"
-  git log --oneline "$AIRLOCK_BASE..$ref" | head -20
-  git diff --stat "$AIRLOCK_BASE...$ref" | tail -15
+  git log --oneline "$DEVCON_BASE..$ref" | head -20
+  git diff --stat "$DEVCON_BASE...$ref" | tail -15
   info "== risk scan"
-  risk_scan "$AIRLOCK_BASE" "$ref"
+  risk_scan "$DEVCON_BASE" "$ref"
   info "== $RISK_BLOCK blocking"
   # apply: only onto a clean base branch, never over an unfinished merge
-  local nope="fetched into airlock/$AIRLOCK_BRANCH, NOT applied:"
+  local nope="fetched into devcon/$DEVCON_BRANCH, NOT applied:"
   git rev-parse -q --verify MERGE_HEAD >/dev/null \
-    && die "$nope previous agent changes are not accepted yet: git commit --no-edit or git merge --abort, then git-airlock in"
-  [ "$(git branch --show-current)" = "$AIRLOCK_BASE" ] || die "$nope switch to $AIRLOCK_BASE, then git-airlock in"
-  git diff --quiet && git diff --cached --quiet || die "$nope commit or stash your changes, then git-airlock in"
+    && die "$nope previous agent changes are not accepted yet: git commit --no-edit or git merge --abort, then git-devcon in"
+  [ "$(git branch --show-current)" = "$DEVCON_BASE" ] || die "$nope switch to $DEVCON_BASE, then git-devcon in"
+  git diff --quiet && git diff --cached --quiet || die "$nope commit or stash your changes, then git-devcon in"
   if [ "$RISK_BLOCK" -gt 0 ] && [ "$accept" -eq 0 ]; then
-    printf 'git-airlock: %s %s blocking finding(s). Read the diff (git-airlock review), then: git-airlock in --accept-risky\n' "$nope" "$RISK_BLOCK" >&2
+    printf 'git-devcon: %s %s blocking finding(s). Read the diff (git-devcon review), then: git-devcon in --accept-risky\n' "$nope" "$RISK_BLOCK" >&2
     exit 3
   fi
   if git merge-base --is-ancestor "$ref" HEAD; then info "nothing new from the agent"; return 0; fi
   # --no-commit: changes land in the working tree/index for review in your IDE
-  git merge --no-ff --no-commit -m "Merge agent work from git-airlock ($name)" "$ref" || true
+  git merge --no-ff --no-commit -m "Merge agent work from git-devcon ($name)" "$ref" || true
   git rev-parse -q --verify MERGE_HEAD >/dev/null || return 0
   info "agent changes are in your working tree, uncommitted (git status / your IDE)."
-  info "accept: git commit --no-edit, then git-airlock out      reject: git merge --abort"
+  info "accept: git commit --no-edit, then git-devcon out      reject: git merge --abort"
 }
 
 cmd_review() {
   need git; layout; repo_context
-  local ref="refs/remotes/airlock/$AIRLOCK_BRANCH"
-  git rev-parse --verify -q "$ref" >/dev/null || die "nothing to review - run 'git-airlock in'"
-  git log --oneline "$AIRLOCK_BASE..$ref"
-  git diff --stat "$AIRLOCK_BASE...$ref"
+  local ref="refs/remotes/devcon/$DEVCON_BRANCH"
+  git rev-parse --verify -q "$ref" >/dev/null || die "nothing to review - run 'git-devcon in'"
+  git log --oneline "$DEVCON_BASE..$ref"
+  git diff --stat "$DEVCON_BASE...$ref"
   info "== risk scan"
-  risk_scan "$AIRLOCK_BASE" "$ref"
+  risk_scan "$DEVCON_BASE" "$ref"
   info "== $RISK_BLOCK blocking"
-  git diff "$AIRLOCK_BASE...$ref"
+  git diff "$DEVCON_BASE...$ref"
 }
 
 cmd_run() {
   need git; need docker; need devcontainer; layout; repo_context; need_clone
   write_agent_helper; cmd_out; dc_setup
   devcontainer up "${DC_UP[@]}" "${DC_ENV[@]}" >/dev/null
-  devcontainer exec "${DC[@]}" "${DC_ENV[@]}" bash -lc "cd '/workspace/$name' && airlock pull" \
-    || warn "airlock pull failed (conflict?) - the agent can resolve it"
-  devcontainer exec "${DC[@]}" "${DC_ENV[@]}" bash -lc "cd '/workspace/$name' && exec $AIRLOCK_AGENT_CMD"
+  devcontainer exec "${DC[@]}" "${DC_ENV[@]}" bash -lc "cd '/workspace/$name' && devcon pull" \
+    || warn "devcon pull failed (conflict?) - the agent can resolve it"
+  devcontainer exec "${DC[@]}" "${DC_ENV[@]}" bash -lc "cd '/workspace/$name' && exec $DEVCON_AGENT_CMD"
 }
 
 cmd_shell() {
@@ -287,21 +287,21 @@ cmd_shell() {
 
 cmd_info() {
   layout
-  info "git-airlock $VERSION"
-  info "  home          $AIRLOCK_HOME"
+  info "git-devcon $VERSION"
+  info "  home          $DEVCON_HOME"
   info "  workspace     $PROJECTS  ->  /workspace in the container (one container, one clone per project)"
-  info "  branches      you: $AIRLOCK_BASE   agent: $AIRLOCK_BRANCH"
+  info "  branches      you: $DEVCON_BASE   agent: $DEVCON_BRANCH"
   if [ -f "$META/devcontainer.source" ]; then
     info "  devcontainer  $DCCFG"
     sed -n '1,3p;' "$META/devcontainer.source" | sed 's/^/                /'
   else
-    info "  devcontainer  not installed yet (git-airlock init, or: git-airlock update-devcontainer)"
+    info "  devcontainer  not installed yet (git-devcon init, or: git-devcon update-devcontainer)"
   fi
-  info "  mounts        $INBOX -> /airlock/in   $OUTBOX -> /airlock/out   (+ /usr/local/bin/airlock)"
+  info "  mounts        $INBOX -> /devcon/in   $OUTBOX -> /devcon/out   (+ /usr/local/bin/devcon)"
   info ""
   info "enter the container"
-  info "  git-airlock run        start container + agent for the current project"
-  info "  git-airlock shell      bash in /workspace inside the container"
+  info "  git-devcon run        start container + agent for the current project"
+  info "  git-devcon shell      bash in /workspace inside the container"
   info "  devcontainer exec --workspace-folder '$PROJECTS' --config '$DCCFG' bash"
   info "  docker exec -it -w /workspace \$(docker ps -q --filter \"label=devcontainer.local_folder=$PROJECTS\") bash"
   info "  VS Code: Dev Containers: Attach to Running Container (do not open the folder via 'Reopen in Container')"
@@ -310,21 +310,21 @@ cmd_info() {
   local f n
   for f in "$OUTBOX"/*.bundle; do
     [ -f "$f" ] || continue; n=$(basename "$f" .bundle)
-    info "  pending from agent: $n  (cd to its repo, then: git-airlock in)"
+    info "  pending from agent: $n  (cd to its repo, then: git-devcon in)"
   done
 }
 
 cmd_selftest() {
   set +e
   need git
-  T=$(mktemp -d "${TMPDIR:-/tmp}/airlock-selftest.XXXXXX") && [ -d "$T" ] || die "mktemp failed (check TMPDIR)"
+  T=$(mktemp -d "${TMPDIR:-/tmp}/devcon-selftest.XXXXXX") && [ -d "$T" ] || die "mktemp failed (check TMPDIR)"
   trap 'rm -rf "$T"' EXIT
-  export HOME="$T/home" XDG_CONFIG_HOME="$T/xdg" AIRLOCK_HOME="$T/airlock" TMPDIR="$T"
+  export HOME="$T/home" XDG_CONFIG_HOME="$T/xdg" DEVCON_HOME="$T/devcon" TMPDIR="$T"
   mkdir -p "$HOME"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   unset GIT_DIR GIT_WORK_TREE
-  local PASS=0 FAIL=0 MARK="$T/PWNED" P="$T/proj" C="$T/airlock/projects/proj" U="$T/upstream"
-  local AG="$T/airlock/agent-bin/airlock" IN="$T/airlock/inbox" OUT="$T/airlock/outbox" B="$AIRLOCK_BRANCH"
+  local PASS=0 FAIL=0 MARK="$T/PWNED" P="$T/proj" C="$T/devcon/projects/proj" U="$T/upstream"
+  local AG="$T/devcon/agent-bin/devcon" IN="$T/devcon/inbox" OUT="$T/devcon/outbox" B="$DEVCON_BRANCH"
 
   ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
   bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
@@ -332,20 +332,20 @@ cmd_selftest() {
   checkno() { local d=$1; shift; if "$@" >/dev/null 2>&1; then bad "$d"; else ok "$d"; fi; }
   nomark()  { if [ -e "$MARK" ]; then bad "$1 (code ran on the host!)"; rm -f "$MARK"; else ok "$1"; fi; }
   al()      { ( cd "$P" && bash "$SELF" "$@" ); }
-  agent()   { ( cd "$C" && AIRLOCK_IN="$IN" AIRLOCK_OUT="$OUT" bash "$AG" "$@" ); }
+  agent()   { ( cd "$C" && DEVCON_IN="$IN" DEVCON_OUT="$OUT" bash "$AG" "$@" ); }
 
   # fake upstream with a tag, so the test needs no network
   git init -q "$U"; mkdir "$U/.devcontainer"
   for f in Dockerfile devcontainer.json init-firewall.sh; do echo "# $f" > "$U/.devcontainer/$f"; done
   git -C "$U" add -A; git -C "$U" commit -qm up; git -C "$U" tag v0
-  export AIRLOCK_DC_REPO="$U" AIRLOCK_DC_TAG=v0
+  export DEVCON_DC_REPO="$U" DEVCON_DC_TAG=v0
 
-  info "git-airlock selftest ($(git --version))"
+  info "git-devcon selftest ($(git --version))"
   info "-- round trip"
   git init -q "$P" && git -C "$P" symbolic-ref HEAD refs/heads/main
   echo one > "$P/README"; git -C "$P" add README; git -C "$P" commit -qm init
   check "init"                           al init
-  check "devcontainer vendored"          test -f "$T/airlock/devcontainer/devcontainer.json"
+  check "devcontainer vendored"          test -f "$T/devcon/devcontainer/devcontainer.json"
   check "clone on $B"                    test "$(git -C "$C" branch --show-current)" = "$B"
   check "clone has no remotes"           test -z "$(git -C "$C" remote)"
   check "base published"                 test -f "$IN/proj.bundle"
@@ -414,7 +414,7 @@ cmd_selftest() {
 
   info "-- hostile bundles"
   local before after E blob sub tree cm
-  before=$(git -C "$P" for-each-ref refs/remotes/airlock)
+  before=$(git -C "$P" for-each-ref refs/remotes/devcon)
   E="$T/evilrepo"; git init -q "$E"
   blob=$(echo hook | git -C "$E" hash-object -w --stdin)
   sub=$(printf '100755 blob %s\tpre-commit\n' "$blob" | git -C "$E" mktree)
@@ -423,7 +423,7 @@ cmd_selftest() {
   git -C "$E" update-ref "refs/heads/$B" "$cm"
   git -C "$E" bundle create "$OUT/proj.bundle" "$B" >/dev/null 2>&1
   checkno "tree with '.git' entry rejected"   al in
-  after=$(git -C "$P" for-each-ref refs/remotes/airlock)
+  after=$(git -C "$P" for-each-ref refs/remotes/devcon)
   check "refs unchanged after rejection"      test "$before" = "$after"
   nomark "rejected bundle ran no code"
   echo 'not a bundle' > "$OUT/proj.bundle"
@@ -438,20 +438,20 @@ cmd_selftest() {
 
 usage() {
   cat <<EOF
-git-airlock $VERSION   (also: git airlock <cmd>)
+git-devcon $VERSION   (also: git devcon <cmd>)
 
   init                 once per project: agent clone + devcontainer; then prints info
-  run                  publish base, start container, 'airlock pull', start the agent
+  run                  publish base, start container, 'devcon pull', start the agent
   shell                bash inside the container, in /workspace
   in [--accept-risky]  take the agent's bundle (strict checks, risk scan) and put the changes in your
                        working tree, uncommitted; then: git commit --no-edit  or  git merge --abort
   review               commits, stat, risk scan, full diff
-  out                  publish $AIRLOCK_BASE for the agent (after you commit)
+  out                  publish $DEVCON_BASE for the agent (after you commit)
   info                 paths, devcontainer version, how to enter, pending bundles
-  update-devcontainer  re-fetch .devcontainer from \$AIRLOCK_DC_REPO @ \$AIRLOCK_DC_TAG ($AIRLOCK_DC_TAG)
+  update-devcontainer  re-fetch .devcontainer from \$DEVCON_DC_REPO @ \$DEVCON_DC_TAG ($DEVCON_DC_TAG)
   selftest             hostile-clone / hostile-bundle tests (git only)
 
-env: AIRLOCK_HOME AIRLOCK_BASE AIRLOCK_BRANCH AIRLOCK_AGENT_CMD AIRLOCK_DC_TAG AIRLOCK_DC_REPO AIRLOCK_MAX_BUNDLE_MB
+env: DEVCON_HOME DEVCON_BASE DEVCON_BRANCH DEVCON_AGENT_CMD DEVCON_DC_TAG DEVCON_DC_REPO DEVCON_MAX_BUNDLE_MB
 EOF
 }
 
@@ -461,12 +461,12 @@ case "${1:-help}" in
   shell)  shift; cmd_shell "$@";;
   in)     shift; cmd_in "$@";;
   review) shift; cmd_review "$@";;
-  merge)  die "'merge' is part of 'in' since 0.4: git-airlock in [--accept-risky]";;
+  merge)  die "'merge' is part of 'in' since 0.4: git-devcon in [--accept-risky]";;
   out)    shift; cmd_out "$@";;
   info)   shift; cmd_info "$@";;
   update-devcontainer) shift; layout; dc_install;;
   selftest) shift; cmd_selftest "$@";;
-  version|--version) echo "git-airlock $VERSION";;
+  version|--version) echo "git-devcon $VERSION";;
   help|-h|--help) usage;;
   *) usage >&2; exit 2;;
 esac
