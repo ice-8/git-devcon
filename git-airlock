@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-VERSION="0.3.0"
+VERSION="0.4.0"
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
 AIRLOCK_HOME="${AIRLOCK_HOME:-$HOME/.git-airlock}"
@@ -213,6 +213,8 @@ cmd_out() {
 }
 
 cmd_in() {
+  local accept=0
+  case "${1:-}" in "") ;; --accept-risky) accept=1;; *) die "usage: git-airlock in [--accept-risky]";; esac
   need git; layout; repo_context; need_clone
   local b="$OUTBOX/$name.bundle" q ref="refs/remotes/airlock/$AIRLOCK_BRANCH"
   [ -f "$b" ] || die "no bundle from the agent yet"
@@ -238,8 +240,23 @@ cmd_in() {
   git diff --stat "$AIRLOCK_BASE...$ref" | tail -15
   info "== risk scan"
   risk_scan "$AIRLOCK_BASE" "$ref"
-  info "== $RISK_BLOCK blocking. fetched into airlock/$AIRLOCK_BRANCH (nothing checked out)"
-  info "next: git-airlock merge   (puts the changes in your working tree, uncommitted)"
+  info "== $RISK_BLOCK blocking"
+  # apply: only onto a clean base branch, never over an unfinished merge
+  local nope="fetched into airlock/$AIRLOCK_BRANCH, NOT applied:"
+  git rev-parse -q --verify MERGE_HEAD >/dev/null \
+    && die "$nope previous agent changes are not accepted yet: git commit --no-edit or git merge --abort, then git-airlock in"
+  [ "$(git branch --show-current)" = "$AIRLOCK_BASE" ] || die "$nope switch to $AIRLOCK_BASE, then git-airlock in"
+  git diff --quiet && git diff --cached --quiet || die "$nope commit or stash your changes, then git-airlock in"
+  if [ "$RISK_BLOCK" -gt 0 ] && [ "$accept" -eq 0 ]; then
+    printf 'git-airlock: %s %s blocking finding(s). Read the diff (git-airlock review), then: git-airlock in --accept-risky\n' "$nope" "$RISK_BLOCK" >&2
+    exit 3
+  fi
+  if git merge-base --is-ancestor "$ref" HEAD; then info "nothing new from the agent"; return 0; fi
+  # --no-commit: changes land in the working tree/index for review in your IDE
+  git merge --no-ff --no-commit -m "Merge agent work from git-airlock ($name)" "$ref" || true
+  git rev-parse -q --verify MERGE_HEAD >/dev/null || return 0
+  info "agent changes are in your working tree, uncommitted (git status / your IDE)."
+  info "accept: git commit --no-edit, then git-airlock out      reject: git merge --abort"
 }
 
 cmd_review() {
@@ -252,25 +269,6 @@ cmd_review() {
   risk_scan "$AIRLOCK_BASE" "$ref"
   info "== $RISK_BLOCK blocking"
   git diff "$AIRLOCK_BASE...$ref"
-}
-
-cmd_merge() {
-  need git; layout; repo_context
-  local ref="refs/remotes/airlock/$AIRLOCK_BRANCH" accept=0
-  [ "${1:-}" = "--accept-risky" ] && accept=1
-  git rev-parse --verify -q "$ref" >/dev/null || die "nothing to merge - run 'git-airlock in'"
-  [ "$(git branch --show-current)" = "$AIRLOCK_BASE" ] || die "switch to $AIRLOCK_BASE first"
-  git diff --quiet && git diff --cached --quiet || die "working tree is not clean"
-  risk_scan "$AIRLOCK_BASE" "$ref"
-  if [ "$RISK_BLOCK" -gt 0 ] && [ "$accept" -eq 0 ]; then
-    printf 'git-airlock: %s blocking finding(s). Read the diff, then use --accept-risky.\n' "$RISK_BLOCK" >&2
-    exit 3
-  fi
-  # --no-commit: changes land in the working tree/index for review in your IDE
-  git merge --no-ff --no-commit -m "Merge agent work from git-airlock ($name)" "$ref" || true
-  git rev-parse -q --verify MERGE_HEAD >/dev/null || return 0
-  info "agent changes are in your working tree, uncommitted (git status / your IDE)."
-  info "accept: git commit --no-edit, then git-airlock out      reject: git merge --abort"
 }
 
 cmd_run() {
@@ -355,14 +353,13 @@ cmd_selftest() {
   mkdir -p "$C/.vscode"; echo '{}' > "$C/.vscode/tasks.json"; echo x > "$C/code.txt"
   git -C "$C" add -A; git -C "$C" commit -qm agent
   check "agent push"                     agent push
-  check "in"                             al in
+  checkno "in refuses to apply risky change" al in
+  check "risky change not on disk"       test ! -e "$P/code.txt"
   RV=$(al review 2>&1)
   if printf '%s\n' "$RV" | grep -q 'BLOCK path     .vscode/tasks.json'; then ok "review flags .vscode"; else bad "review flags .vscode"; fi
-  checkno "merge refuses risky change"   al merge
-  git -C "$P" checkout -q main
-  check "merge --accept-risky"           al merge --accept-risky
+  check "in --accept-risky"              al in --accept-risky
   check "host has agent file"            test -f "$P/code.txt"
-  check "merge leaves changes uncommitted" sh -c "git -C '$P' diff --cached --name-only | grep -qx code.txt"
+  check "in leaves changes uncommitted"  sh -c "git -C '$P' diff --cached --name-only | grep -qx code.txt"
   check "commit after review"            git -C "$P" commit -q --no-edit
   check "out"                            al out
   check "agent pull gets main"           agent pull
@@ -376,6 +373,9 @@ cmd_selftest() {
   echo 'run: x' > "$C/.github/workflows/ci\"x.yml"; echo '{}' > "$C/.claude/settings.json"
   ln -s /etc/passwd "$C/link"; git -C "$C" add -A; git -C "$C" commit -qm tricky
   agent push >/dev/null 2>&1; IO=$(al in 2>&1); RV=$(al review 2>&1)
+  al in --accept-risky >/dev/null 2>&1; PI=$(al in 2>&1)
+  if printf '%s\n' "$PI" | grep -q 'not accepted yet'; then ok "in explains an unfinished merge"; else bad "in explains an unfinished merge"; fi
+  git -C "$P" merge --abort
   if printf '%s\n' "$IO" | grep -qF 'BLOCK path     .lfsconfig'; then ok "in prints the risk scan (.lfsconfig)"; else bad "in prints the risk scan"; fi
   if printf '%s\n' "$RV" | grep -qF 'BLOCK path     eslint.config.js'; then ok "review blocks eslint.config.js"; else bad "review flags eslint config"; fi
   if printf '%s\n' "$RV" | grep -qF 'BLOCK path     .github/workflows/ci"x.yml'; then ok "review flags quoted path"; else bad "review flags quoted path"; fi
@@ -406,8 +406,8 @@ cmd_selftest() {
   rm -f "$MARK"
   echo three > "$P/NOTES"; git -C "$P" add NOTES; git -C "$P" commit -qm notes
   local c a
-  for c in in review merge out init info; do
-    a=$c; [ "$c" = merge ] && a="merge --accept-risky"
+  for c in in review out init info; do
+    a=$c; [ "$c" = in ] && a="in --accept-risky"
     check "host: $c" al $a; nomark "host: $c ran no clone code"
   done
   git -C "$P" merge --abort >/dev/null 2>&1
@@ -443,10 +443,10 @@ git-airlock $VERSION   (also: git airlock <cmd>)
   init                 once per project: agent clone + devcontainer; then prints info
   run                  publish base, start container, 'airlock pull', start the agent
   shell                bash inside the container, in /workspace
-  in                   fetch the agent's bundle (strict checks) into refs/remotes/airlock/$AIRLOCK_BRANCH
+  in [--accept-risky]  take the agent's bundle (strict checks, risk scan) and put the changes in your
+                       working tree, uncommitted; then: git commit --no-edit  or  git merge --abort
   review               commits, stat, risk scan, full diff
-  merge [--accept-risky]  put the agent's changes in your working tree, uncommitted
-  out                  publish $AIRLOCK_BASE for the agent (after merge/push)
+  out                  publish $AIRLOCK_BASE for the agent (after you commit)
   info                 paths, devcontainer version, how to enter, pending bundles
   update-devcontainer  re-fetch .devcontainer from \$AIRLOCK_DC_REPO @ \$AIRLOCK_DC_TAG ($AIRLOCK_DC_TAG)
   selftest             hostile-clone / hostile-bundle tests (git only)
@@ -461,7 +461,7 @@ case "${1:-help}" in
   shell)  shift; cmd_shell "$@";;
   in)     shift; cmd_in "$@";;
   review) shift; cmd_review "$@";;
-  merge)  shift; cmd_merge "$@";;
+  merge)  die "'merge' is part of 'in' since 0.4: git-airlock in [--accept-risky]";;
   out)    shift; cmd_out "$@";;
   info)   shift; cmd_info "$@";;
   update-devcontainer) shift; layout; dc_install;;
