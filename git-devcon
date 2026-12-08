@@ -239,6 +239,71 @@ dc_setup() {
     --remote-env GIT_CONFIG_COUNT=1 --remote-env GIT_CONFIG_KEY_0=safe.directory --remote-env "GIT_CONFIG_VALUE_0=*")
 }
 
+# ------------------------------------------------- project config (.devcon) --
+# Lives in YOUR repository and is read only from there (never from the agent's
+# clone). No absolute host paths: run passes them as ${localEnv:DEVCON_*}.
+# Not .devcontainer/: that may be the project's own, and VS Code would offer
+# "Reopen in Container", which bypasses run (firewall check, out, pull).
+write_project_config() {
+  local c=$1 made=""
+  [ -L "$c" ] && die "$c is a symlink"
+  mkdir -p "$c"
+  if [ ! -f "$c/allowlist.txt" ]; then made="$made allowlist.txt"; cat > "$c/allowlist.txt" <<'EOF'
+# Extra domains the agent's container may reach: one exact host name per line,
+# no wildcards or IPs. Already open in the reference firewall: GitHub,
+# registry.npmjs.org, api.anthropic.com, sentry.io, statsig.com, VS Code marketplace.
+# Commit, then `git devcon run` applies it (no rebuild).
+# pypi.org
+# files.pythonhosted.org
+EOF
+  fi
+  if [ ! -f "$c/Dockerfile" ]; then made="$made Dockerfile"; cat > "$c/Dockerfile" <<'EOF'
+# Project image for git-devcon. Built from YOUR repository, never from the agent's clone.
+# Add project packages here; network access goes to allowlist.txt.
+ARG DEVCON_BASE_IMAGE
+FROM ${DEVCON_BASE_IMAGE}
+# USER root
+# RUN apt-get update && apt-get install -y --no-install-recommends python3-venv && rm -rf /var/lib/apt/lists/*
+# USER node
+EOF
+  fi
+  if [ ! -f "$c/devcontainer.json" ]; then made="$made devcontainer.json"; cat > "$c/devcontainer.json" <<'EOF'
+{
+  "name": "git-devcon ${localEnv:DEVCON_NAME}",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".",
+    "args": { "DEVCON_BASE_IMAGE": "${localEnv:DEVCON_BASE_IMAGE}" }
+  },
+  "runArgs": ["--cap-add=NET_ADMIN", "--cap-add=NET_RAW"],
+  "remoteUser": "node",
+  "containerEnv": {
+    "NODE_OPTIONS": "--max-old-space-size=4096",
+    "CLAUDE_CONFIG_DIR": "/home/node/.claude",
+    "POWERLEVEL9K_DISABLE_GITSTATUS": "true"
+  },
+  "mounts": [
+    "source=${localEnv:DEVCON_CLAUDE_VOLUME},target=/home/node/.claude,type=volume",
+    "source=${localEnv:DEVCON_HISTORY_VOLUME},target=/commandhistory,type=volume",
+    "source=${localEnv:DEVCON_CONFIG_DIR},target=/devcon/config,type=bind,readonly",
+    "source=${localEnv:DEVCON_FIREWALL_DIR},target=/devcon/base,type=bind,readonly",
+    "source=${localEnv:DEVCON_INBOX},target=/devcon/in,type=bind,readonly",
+    "source=${localEnv:DEVCON_OUTBOX},target=/devcon/out,type=bind",
+    "source=${localEnv:DEVCON_HELPER},target=/usr/local/bin/devcon,type=bind,readonly",
+    "source=${localEnv:DEVCON_NOTES},target=/workspace/CLAUDE.md,type=bind,readonly"
+  ],
+  "workspaceMount": "source=${localEnv:DEVCON_CLONE},target=/workspace/${localEnv:DEVCON_NAME},type=bind",
+  "workspaceFolder": "/workspace/${localEnv:DEVCON_NAME}",
+  "postStartCommand": "sudo /usr/local/bin/devcon-firewall",
+  "waitFor": "postStartCommand"
+}
+EOF
+  fi
+  if [ -n "$made" ]; then
+    info "wrote .devcon/:$made  - review, then: git add .devcon && git commit -m 'git-devcon config'"
+  fi
+}
+
 # ------------------------------------------------------------- risk scan ----
 # prints findings, sets RISK_BLOCK
 risk_scan() {
@@ -284,7 +349,7 @@ cmd_init() {
     die "name clash: '$name' already belongs to $(cat "$META/$name")"
   fi
   [ -f "$DCCFG" ] || dc_install
-  write_agent_helper; write_workspace_notes
+  write_agent_helper; write_workspace_notes; write_project_config "$top/.devcon"
   if [ -d "$dest/.git" ]; then
     info "already initialised: $dest"
   else
@@ -449,6 +514,14 @@ cmd_selftest() {
   check "clone on $B"                    test "$(git -C "$C" branch --show-current)" = "$B"
   check "clone has no remotes"           test -z "$(git -C "$C" remote)"
   check "base published"                 test -f "$IN/proj.bundle"
+  check "init wrote .devcon/ in the owner repo" test -f "$P/.devcon/allowlist.txt" -a -f "$P/.devcon/Dockerfile" -a -f "$P/.devcon/devcontainer.json"
+  checkno ".devcon/ has no absolute host paths" grep -rqF "$T" "$P/.devcon"
+  check ".devcon: config and allowlists mounted read-only" sh -c "grep -q 'target=/devcon/config,type=bind,readonly' '$P/.devcon/devcontainer.json' && grep -q 'target=/devcon/base,type=bind,readonly' '$P/.devcon/devcontainer.json'"
+  check ".devcon: workspace = agent clone via DEVCON_CLONE" grep -qF '"workspaceMount": "source=${localEnv:DEVCON_CLONE}' "$P/.devcon/devcontainer.json"
+  check ".devcon: Dockerfile builds FROM the base image" grep -qxF 'FROM ${DEVCON_BASE_IMAGE}' "$P/.devcon/Dockerfile"
+  echo 'pypi.org' >> "$P/.devcon/allowlist.txt"; al init >/dev/null 2>&1
+  check "init keeps the owner's .devcon edits" grep -qx 'pypi.org' "$P/.devcon/allowlist.txt"
+  git -C "$P" add .devcon; git -C "$P" commit -qm devcon; al out >/dev/null 2>&1
   check "agent pull"                     agent pull
   mkdir -p "$C/.vscode"; echo '{}' > "$C/.vscode/tasks.json"; echo x > "$C/code.txt"
   git -C "$C" add -A; git -C "$C" commit -qm agent
