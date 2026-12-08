@@ -10,33 +10,77 @@ not help: the agent can rename `.git` and recreate it (verified experimentally).
 
 ## Flow
     cd ~/scripts/myproj
-    git-devcon init      # once: clone (no remotes, branch agent/work) into ~/.git-devcon/projects/myproj
-    git-devcon run       # publish main, start container, `devcon pull`, start agent
+    git-devcon init      # once: clone (no remotes, branch agent/work) into ~/.git-devcon/projects/myproj,
+                          # and .devcon/ (container config) in YOUR repo: review it, commit it
+    git-devcon run       # publish main, start this project's container, firewall, `devcon pull`, agent
     # agent commits, runs `devcon push`
     git-devcon in        # bundle -> verify -> quarantine repo -> strict fsck -> risk scan, then the
                           # changes land in your working tree UNCOMMITTED (BLOCK findings: nothing is
                           # applied until `in --accept-risky`). Review in git status / your IDE, then
                           # `git commit --no-edit` or `git merge --abort`
-    git-devcon review    # optional: commits, stat, risk scan, full diff in the terminal
+    git-devcon review    # optional: commits, stat, risk scan, container config diff, full diff
     git-devcon out       # publish new main for the agent
+    git-devcon down      # stop this project's container (`down --rm`: also remove it)
 
-One container, workspace = `~/.git-devcon/projects`, one clone per project. Settings:
-DEVCON_HOME, DEVCON_BASE, DEVCON_BRANCH, DEVCON_AGENT_CMD, DEVCON_DC_REPO, DEVCON_DC_TAG,
-DEVCON_MAX_BUNDLE_MB (environment variables).
+Other commands: `shell` (bash in this project's container), `info` (paths, images, container,
+how to enter/stop), `update-devcontainer` (re-fetch the reference, rebuild the base image),
+`selftest`. `run`, `shell`, `info`, `down` act on the project of the current directory.
+
+Settings (environment variables): DEVCON_HOME, DEVCON_BASE, DEVCON_BRANCH, DEVCON_AGENT_CMD,
+DEVCON_DC_REPO, DEVCON_DC_TAG, DEVCON_MAX_BUNDLE_MB, DEVCON_LOGIN.
+
+## Containers
+- **One container per project**, labelled `devcon.project=<name>` and `devcon.home=<DEVCON_HOME>`.
+  It sees only its own clone (`/workspace/<name>`), its inbox (read-only), its outbox and its config.
+- **Base image** `git-devcon-base:<version>-<DEVCON_DC_TAG>`, built once and shared by all projects:
+  Anthropic's reference `.devcontainer` (vendored at the pinned tag into `~/.git-devcon/devcontainer`,
+  unmodified) built as `git-devcon-ref:<tag>`, plus one overlay layer from `~/.git-devcon/overlay`:
+  `/usr/local/bin/devcon-firewall` and a sudoers line that allows exactly that script, with no arguments.
+- **Project config** `.devcon/` in your repo (not `.devcontainer/`, which may be the project's own and
+  which VS Code would offer for "Reopen in Container", bypassing `run`):
+  - `allowlist.txt`: extra domains for this project, one host name per line;
+  - `Dockerfile`: `FROM ${DEVCON_BASE_IMAGE}`, add project packages here;
+  - `devcontainer.json`: no absolute host paths; `run` passes them as `${localEnv:DEVCON_*}`.
+
+  `run` reads it only from your repo, never from the agent's clone, and refuses while `.devcon/` has
+  uncommitted changes, so an agent edit counts only after you accepted it with `in` and committed it.
+- **Firewall**: `devcon-firewall` runs the reference `init-firewall.sh`, then resolves the domains of
+  `~/.git-devcon/firewall/allowlist.txt` (all projects) and `.devcon/allowlist.txt` (both mounted
+  read-only) and adds their IPs to the same ipset (`-exist`: CDNs share IPs). Any error drops all
+  traffic except loopback. `run` re-applies it every time (a new domain = commit + `run`, no rebuild)
+  and does not start the agent unless it succeeded.
+- **Claude login**: `DEVCON_LOGIN=project` (default) keeps a volume per project
+  (`git-devcon-claude-<name>`, one `/login` per project); `shared` uses one volume `git-devcon-claude`
+  for all. The default is per project because `~/.claude` holds settings, hooks and plugins that run,
+  and transcripts: a shared volume lets one project's agent plant code that runs in another's container.
+- The devcontainer CLI's `--workspace-folder` is an empty host dir (`~/.git-devcon/containers/<name>`),
+  with `--mount-workspace-git-root=false`: the CLI runs `git rev-parse` in that folder, so it must not
+  be the clone.
+- VS Code: Dev Containers: Attach to Running Container.
 
 ## Threat model
 | Vector | Handling |
 |---|---|
-| Hooks/config in the agent clone | host never runs git there |
+| Hooks/config in the agent clone | host never runs git there; the devcontainer CLI is not pointed at it either |
 | Malicious tree (`.git` entry) in a bundle | quarantine bare repo + `fsckObjects` (plain bundle fetch does not fsck in git 2.43) |
-| Garbage/huge bundle | `bundle verify`, size cap |
+| Garbage/huge/symlinked bundle | `bundle verify`, size cap, symlink refused |
 | Unreachable secrets copied into clone | `clone --no-local` copies reachable objects only |
-| Malicious content merged into main (.vscode, .devcontainer, .claude, .mcp.json, .lfsconfig, CI, Makefile, symlinks, submodules, terraform local-exec ...) | risk scan (NUL-separated paths, so quoting tricks do not hide a file), gate in `in` |
+| Malicious content merged into main (.vscode, .devcontainer, .devcon, .claude, .mcp.json, .lfsconfig, CI, Makefile, symlinks, submodules, terraform local-exec ...) | risk scan (NUL-separated paths, so quoting tricks do not hide a file), gate in `in` |
 | Files that run by themselves once on disk (IDE settings/tasks, linter/test configs like eslint.config.js, conftest.py) | the gate runs BEFORE `in` writes files: BLOCK for .vscode/.claude, linter/test configs etc. Everything else you run yourself is covered by your review |
-| Agent pre-plants symlinks in the inbox | host writes bundles in `meta/` (not mounted) and renames them into the inbox |
-| Agent exfiltrates over network | partly: the reference devcontainer's egress firewall; inbox, outbox and the helper are mounted rw (`devcontainer up --mount` has no readonly option we rely on) |
+| Agent changes its container config (.devcon/, .devcontainer/) | BLOCK, plus a separate diff of these files with lines marked `!!` (lifecycle commands incl. initializeCommand, mounts/workspaceMount, runArgs: --privileged, --network=host, --cap-add, docker.sock, sudoers, curl\|sh); `run` uses only your committed copy |
+| Agent widens its own network access | allowlists are read-only mounts from your side; the sudoers line allows the firewall script without arguments |
+| Firewall setup fails | fail-closed (all traffic but loopback dropped), agent not started |
+| One project's agent reaches another project | separate containers, clones, inbox/outbox; login volume per project by default |
+| Agent pre-plants symlinks in the inbox | inbox is mounted read-only; host writes bundles in `meta/` (not mounted) and renames them into the inbox |
+| Agent exfiltrates over network | the reference egress firewall plus your allowlists; the outbox is writable by design |
 
 ## Limitations
-- `run` was seen working on macOS + Lima (virtiofs; uid 1000 in the container, mounts, env, egress firewall, `devcon pull`). Linux hosts with uid != 1000 are untested; `selftest` covers only git logic (45 checks incl. hostile clone and bundles).
+- `run` with per-project containers is untested with a real Docker: `selftest` drives it through
+  docker/devcontainer stubs. The earlier single-container layout was seen working on macOS + Lima
+  (virtiofs, uid 1000). Linux hosts with uid != 1000 are untested.
+- `selftest`: 100 checks (git logic incl. hostile clone and bundles, firewall script with stubbed
+  iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments). No docker needed.
+- The firewall allows the IPs resolved at `run` time (as the reference does): a domain whose IPs change
+  needs another `run`.
 - Risk scan is a heuristic, not a substitute for reading the diff.
-- Bash 3.2 compatible; needs git, and docker + devcontainer CLI for `run`.
+- Bash 3.2 compatible; needs git, and docker + devcontainer CLI for `run`, `shell`, `down`.

@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-VERSION="0.5.0"
+VERSION="0.6.0"
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
 DEVCON_HOME="${DEVCON_HOME:-$HOME/.git-devcon}"
@@ -813,7 +813,7 @@ git-devcon $VERSION   (also: git devcon <cmd>)
   down [--rm]          stop this project's container (--rm: also remove it; volumes are kept)
   in [--accept-risky]  take the agent's bundle (strict checks, risk scan) and put the changes in your
                        working tree, uncommitted; then: git commit --no-edit  or  git merge --abort
-  review               commits, stat, risk scan, full diff
+  review               commits, stat, risk scan, container config diff, full diff
   out                  publish $DEVCON_BASE for the agent (after you commit)
   info                 paths, images, this project's container, how to enter/stop, pending bundles
   update-devcontainer  re-fetch .devcontainer from \$DEVCON_DC_REPO @ \$DEVCON_DC_TAG ($DEVCON_DC_TAG), rebuild base

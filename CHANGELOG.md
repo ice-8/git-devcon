@@ -27,3 +27,20 @@ What changed for the user, newest last.
 - Migrating: install the new script, run `git devcon init` in each project (fresh agent clone under
   `~/.git-devcon`), recreate the container with `git devcon run`; then delete `~/.git-airlock` and the
   old `git-airlock` binary.
+
+## v0.6 (breaking)
+- One container per project instead of one shared container: labels `devcon.project` / `devcon.home`,
+  only the project's own clone, inbox, outbox and config are mounted.
+- Shared base image `git-devcon-base:<version>-<DEVCON_DC_TAG>` = unmodified reference image + overlay
+  (`devcon-firewall`, sudoers line for it only, no arguments).
+- `init` writes `.devcon/` (allowlist.txt, Dockerfile, devcontainer.json) in your repo; `run` uses only
+  your committed copy and refuses while it has uncommitted changes.
+- Extensible firewall: base and project allowlists (read-only mounts) added to the reference ipset,
+  re-applied on every `run`; fail-closed, the agent is not started when it fails.
+- `DEVCON_LOGIN=project|shared` (default `project`): Claude login volume per project or shared.
+- New command `down [--rm]`; `run`, `shell`, `info` act on the current project.
+- Risk scan: `.devcon/` is BLOCK; `in`/`review` print a separate container config diff with dangerous
+  lines marked `!!`.
+- Layout: bundles in `inbox/<name>/` and `outbox/<name>/`; inbox and helper mounted read-only.
+  Containers made by 0.5 are not used: start new ones with `git devcon run`.
+- Version history moved from README to this file.
