@@ -38,12 +38,18 @@ valid_name() {
 layout() {
   case "$DEVCON_HOME" in /*) ;; *) die "DEVCON_HOME must be absolute";; esac
   case "$DEVCON_HOME" in *\"*|*\\*|*,*|*[[:cntrl:]]*) die "DEVCON_HOME must not contain quotes, backslashes, commas or control chars";; esac
+  case "$DEVCON_DC_TAG" in ""|*[!A-Za-z0-9._-]*) die "DEVCON_DC_TAG may contain only letters, digits, . _ -";; esac
   mkdir -p "$DEVCON_HOME"/projects "$DEVCON_HOME"/inbox "$DEVCON_HOME"/outbox \
-           "$DEVCON_HOME"/agent-bin "$DEVCON_HOME"/devcontainer "$DEVCON_HOME"/meta
+           "$DEVCON_HOME"/agent-bin "$DEVCON_HOME"/devcontainer "$DEVCON_HOME"/meta \
+           "$DEVCON_HOME"/overlay "$DEVCON_HOME"/firewall
   DEVCON_HOME=$(cd "$DEVCON_HOME" && pwd -P)
   PROJECTS="$DEVCON_HOME/projects"; INBOX="$DEVCON_HOME/inbox"; OUTBOX="$DEVCON_HOME/outbox"
   AGENTBIN="$DEVCON_HOME/agent-bin"; DCDIR="$DEVCON_HOME/devcontainer"; META="$DEVCON_HOME/meta"
-  DCCFG="$DCDIR/devcontainer.json"
+  DCCFG="$DCDIR/devcontainer.json"; OVERLAY="$DEVCON_HOME/overlay"; FWDIR="$DEVCON_HOME/firewall"
+  [ -f "$FWDIR/allowlist.txt" ] || cat > "$FWDIR/allowlist.txt" <<'EOF'
+# git-devcon base allowlist: extra domains for EVERY project's container (one host name per line).
+# Per-project domains go to <your repo>/.devcon/allowlist.txt. Applied on every `git devcon run`.
+EOF
 }
 
 # sets top, name, dest. Refuses to run inside an agent clone.
@@ -125,6 +131,100 @@ dc_install() {
   rm -rf "$t"
   info "devcontainer: $DEVCON_DC_TAG (${sha%"${sha#???????}"}) -> $DCDIR"
 }
+
+# ------------------------------------------------------ overlay (ours) ------
+# Everything git-devcon adds sits in a second image layer on top of the
+# unmodified reference image: a firewall script that runs the reference
+# init-firewall.sh and then adds allowlisted domains to the same ipset, and a
+# sudoers line that lets the container user run exactly that script, no args.
+ref_image()  { printf 'git-devcon-ref:%s' "$DEVCON_DC_TAG"; }
+base_image() { printf 'git-devcon-base:%s-%s' "$VERSION" "$DEVCON_DC_TAG"; }
+
+write_overlay() {
+  local o=$1
+  mkdir -p "$o"
+  cat > "$o/Dockerfile" <<'EOF'
+ARG DEVCON_REF_IMAGE
+FROM ${DEVCON_REF_IMAGE}
+USER root
+COPY devcon-firewall /usr/local/bin/devcon-firewall
+# "" = no arguments allowed, so the agent cannot point it at a list of its own
+RUN chmod 0755 /usr/local/bin/devcon-firewall \
+ && printf 'node ALL=(root) NOPASSWD: /usr/local/bin/devcon-firewall ""\n' > /etc/sudoers.d/devcon-firewall \
+ && chmod 0440 /etc/sudoers.d/devcon-firewall \
+ && visudo -cf /etc/sudoers.d/devcon-firewall \
+ && mkdir -p /devcon/base /devcon/config
+USER node
+EOF
+  cat > "$o/devcon-firewall" <<'EOF'
+#!/bin/bash
+# devcon-firewall (git-devcon overlay): runs the reference init-firewall.sh, then
+# adds the domains of the base and project allowlists (read-only mounts) to its
+# ipset. Fail-closed: on any error everything but loopback is dropped and the
+# marker that `git devcon run` checks before starting the agent is not written.
+set -euo pipefail
+REF=/usr/local/bin/init-firewall.sh
+LISTS="/devcon/base/allowlist.txt /devcon/config/allowlist.txt"
+OK=/run/devcon-firewall.ok
+SET=allowed-domains
+# selftest hook; never honoured under sudo (which also resets the environment)
+if [ "${DEVCON_FW_TEST:-}" = 1 ] && [ -z "${SUDO_USER:-}" ]; then
+  REF=$DEVCON_FW_REF; LISTS=$DEVCON_FW_LISTS; OK=$DEVCON_FW_OK
+fi
+lockdown() {
+  iptables -P INPUT DROP; iptables -P FORWARD DROP; iptables -P OUTPUT DROP
+  iptables -F INPUT; iptables -F OUTPUT
+  iptables -A INPUT -i lo -j ACCEPT; iptables -A OUTPUT -o lo -j ACCEPT
+}
+finish() {
+  local rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "devcon-firewall: FAILED (exit $rc), network locked down" >&2
+    lockdown || true
+  fi
+  exit "$rc"
+}
+rm -f "$OK"
+trap finish EXIT
+"$REF"
+re_domain='^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
+re_ip='^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'
+for list in $LISTS; do
+  [ -f "$list" ] || { echo "devcon-firewall: $list not found, skipped"; continue; }
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    d=$(printf '%s' "${line%%#*}" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    [ -n "$d" ] || continue
+    if ! [[ $d =~ $re_domain ]] || [[ $d =~ ^[0-9.]+$ ]]; then
+      echo "devcon-firewall: $list:$n: not a host name: $line" >&2; exit 1
+    fi
+    ips=$(dig +noall +answer A "$d" | awk '$4 == "A" {print $5}') || ips=""
+    [ -n "$ips" ] || { echo "devcon-firewall: $list:$n: cannot resolve $d" >&2; exit 1; }
+    for ip in $ips; do
+      [[ $ip =~ $re_ip ]] || { echo "devcon-firewall: invalid IP for $d: $ip" >&2; exit 1; }
+      # -exist: CDNs share IPs (pypi.org and files.pythonhosted.org), not an error
+      ipset -exist add "$SET" "$ip"
+      echo "devcon-firewall: $d -> $ip"
+    done
+  done < "$list"
+done
+touch "$OK"
+echo "devcon-firewall: allowlists applied"
+EOF
+  chmod 755 "$o/devcon-firewall"
+}
+
+build_base() {
+  need docker
+  [ -f "$DCDIR/Dockerfile" ] || dc_install
+  info "building $(ref_image) from the reference .devcontainer (unmodified)"
+  docker build -t "$(ref_image)" --build-arg "TZ=${TZ:-}" "$DCDIR"
+  write_overlay "$OVERLAY"
+  info "building $(base_image) = reference + git-devcon overlay"
+  docker build -t "$(base_image)" --build-arg "DEVCON_REF_IMAGE=$(ref_image)" "$OVERLAY"
+}
+ensure_base() { docker image inspect "$(base_image)" >/dev/null 2>&1 || build_base; }
 
 # arrays shared by up/exec (bash 3.2: only non-empty arrays are expanded)
 dc_setup() {
@@ -389,6 +489,43 @@ cmd_selftest() {
   EI=$(cd "$T/empty" && bash "$SELF" init 2>&1)
   if printf '%s\n' "$EI" | grep -q 'first commit'; then ok "init on empty repo asks for a first commit"; else bad "init on empty repo message"; fi
 
+  info "-- firewall overlay"
+  local FW="$T/fw" FB="$T/fwbin"
+  mkdir -p "$FW" "$FB"; write_overlay "$T/overlay"
+  printf '#!/bin/sh\necho "iptables $*" >> "%s/log"\n' "$FW" > "$FB/iptables"
+  printf '#!/bin/sh\necho "ipset $*" >> "%s/log"\n' "$FW" > "$FB/ipset"
+  cat > "$FB/dig" <<'STUB'
+#!/bin/sh
+case "$4" in
+  pypi.org|files.pythonhosted.org) echo "$4. 60 IN A 151.101.0.223";;
+  aws.amazon.com) echo "aws.amazon.com. 60 IN CNAME edge.example."; echo "edge.example. 60 IN A 18.0.0.1";;
+  *) exit 9;;
+esac
+STUB
+  printf '#!/bin/sh\necho ref >> "%s/log"\nexit ${REF_RC:-0}\n' "$FW" > "$FB/ref"
+  chmod +x "$FB"/*
+  fw() { rm -f "$FW/log" "$FW/ok"; env PATH="$FB:$PATH" SUDO_USER= DEVCON_FW_TEST=1 DEVCON_FW_REF="$FB/ref" \
+           DEVCON_FW_LISTS="$FW/base.txt $FW/proj.txt" DEVCON_FW_OK="$FW/ok" "$@" bash "$T/overlay/devcon-firewall"; }
+  printf 'pypi.org   # python\n' > "$FW/base.txt"
+  printf '# comment\n\nfiles.pythonhosted.org\r\naws.amazon.com' > "$FW/proj.txt"
+  check "firewall: allowlists applied"   fw
+  check "firewall: marker written"       test -f "$FW/ok"
+  check "firewall: reference runs first" test "$(head -1 "$FW/log")" = ref
+  check "firewall: shared CDN IP added twice with -exist" test "$(grep -c '^ipset -exist add allowed-domains 151.101.0.223$' "$FW/log")" = 2
+  check "firewall: CNAME target IP added" grep -qx 'ipset -exist add allowed-domains 18.0.0.1' "$FW/log"
+  local bad_line
+  for bad_line in '*.evil.example' '1.2.3.4' 'nx.example' 'a.example/../x'; do
+    printf 'pypi.org\n%s\n' "$bad_line" > "$FW/proj.txt"
+    checkno "firewall: rejects '$bad_line'" fw
+    check "firewall: '$bad_line' -> locked down, no marker" sh -c "grep -qx 'iptables -P OUTPUT DROP' '$FW/log' && test ! -e '$FW/ok'"
+  done
+  printf 'pypi.org\n' > "$FW/proj.txt"
+  checkno "firewall: reference failure fails" fw REF_RC=1
+  check "firewall: reference failure -> locked down, nothing added" sh -c "grep -qx 'iptables -P OUTPUT DROP' '$FW/log' && ! grep -q '^ipset' '$FW/log' && test ! -e '$FW/ok'"
+  fw SUDO_USER=agent >/dev/null 2>&1
+  check "firewall: test hook ignored under sudo" sh -c "! grep -q '^ref' '$FW/log' 2>/dev/null && test ! -e '$FW/ok'"
+  check "overlay: sudoers allows the script without arguments only" grep -qF '/usr/local/bin/devcon-firewall ""' "$T/overlay/Dockerfile"
+
   info "-- hostile agent clone"
   local h
   for h in pre-commit post-checkout post-merge pre-push pre-receive update post-update reference-transaction post-index-change fsmonitor-watchman; do
@@ -464,7 +601,8 @@ case "${1:-help}" in
   merge)  die "'merge' is part of 'in' since 0.4: git-devcon in [--accept-risky]";;
   out)    shift; cmd_out "$@";;
   info)   shift; cmd_info "$@";;
-  update-devcontainer) shift; layout; dc_install;;
+  update-devcontainer) shift; layout; dc_install
+    if command -v docker >/dev/null 2>&1; then build_base; else info "docker not found: base image is built on the next run"; fi;;
   selftest) shift; cmd_selftest "$@";;
   version|--version) echo "git-devcon $VERSION";;
   help|-h|--help) usage;;
