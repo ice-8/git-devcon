@@ -1,0 +1,6 @@
+# Extra domains the agent's container may reach: one exact host name per line,
+# no wildcards or IPs. Already open in the reference firewall: GitHub,
+# registry.npmjs.org, api.anthropic.com, sentry.io, statsig.com, VS Code marketplace.
+# Commit, then `git devcon run` applies it (no rebuild).
+# pypi.org
+# files.pythonhosted.org
