@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-VERSION="0.7.0"
+VERSION="0.7.1"
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
 DEVCON_HOME="${DEVCON_HOME:-$HOME/.git-devcon}"

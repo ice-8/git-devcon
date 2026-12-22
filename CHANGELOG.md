@@ -1,32 +1,26 @@
 # Changelog
 
-What changed for the user, newest last.
+What changed for the user, newest first.
 
-## v0.2
-- devcontainer = Anthropic's reference `.devcontainer` (Dockerfile + egress firewall) vendored at a pinned tag (`DEVCON_DC_TAG`), unmodified. git-devcon adds mounts/env via `devcontainer up --mount/--remote-env` (untested with a real Docker).
-- `git-devcon info` shows paths, devcontainer version and how to enter; printed after `init`.
-- Works as `git-devcon` or `git devcon`.
+## v0.7.1
+- README: sequence diagram of the whole cycle (`init`, `run`, `devcon push`, `in`, `out`) and state diagram of the container lifecycle.
+- This file is now newest first.
 
-## v0.3
-- `merge` leaves the agent's changes in your working tree uncommitted (review in `git status` / IDE,
-  then `git commit --no-edit` or `git merge --abort`); the risk gate runs before any file is written.
-- `in` prints the risk scan; `review` also shows the full diff; `shell` = bash in /workspace.
-- Risk scan: NUL-separated paths; BLOCK adds .claude/, .mcp.json, .lfsconfig, linter/test configs
-  (*.config.{js,cjs,mjs,ts}, .eslintrc.{js,cjs}, conftest.py, setup.py).
-- `out` writes the bundle outside the agent-writable inbox and renames it in.
-
-## v0.4
-- `merge` is folded into `in`: one command fetches, checks, scans and puts the changes in your working
-  tree uncommitted. BLOCK findings stop it before any file is written (`in --accept-risky`).
-- `in` refuses to apply over an unfinished merge, a dirty tree or another branch, and says what to do;
-  the bundle is still fetched into `devcon/agent/work` for `review`.
-
-## v0.5
-- Renamed from git-airlock: command `git devcon` / `git-devcon`, in-container helper `devcon pull|push`,
-  env `DEVCON_*`, home `~/.git-devcon`, mounts `/devcon/in` and `/devcon/out`, ref `devcon/agent/work`.
-- Migrating: install the new script, run `git devcon init` in each project (fresh agent clone under
-  `~/.git-devcon`), recreate the container with `git devcon run`; then delete `~/.git-airlock` and the
-  old `git-airlock` binary.
+## v0.7 (breaking)
+- Fixed: `run` started the reference `init-firewall.sh` twice (postStartCommand via `devcon-firewall`, then
+  again from `run`); the second pass flushed the rules under DROP policies, timed out fetching GitHub ranges
+  and locked the network down, while `run` sat silent (its output went to a log file).
+- The firewall is Anthropic's reference one, run once by `postStartCommand`
+  (`sudo /usr/local/bin/init-firewall.sh`); git-devcon no longer runs it nor touches iptables.
+  **Breaking**: a `.devcon/devcontainer.json` from 0.6 (`"postStartCommand": "sudo /usr/local/bin/devcon-firewall"`)
+  is refused; set the command `run` prints, commit, then `git devcon down --rm && git devcon run`.
+- `devcon-firewall` only adds allowlisted domains to the reference ipset (`ipset add -exist`), as an
+  `&& sudo /usr/local/bin/devcon-firewall` step that `init` writes only when an allowlist has entries;
+  `run` refuses entries without the step. No lockdown, no marker file.
+- Allowlist changes apply when the container starts (`down`, then `run`), no longer on every `run`.
+- `run` checks the firewall before starting the agent (OUTPUT DROP, ESTABLISHED and allowed-domains rules,
+  api.anthropic.com reachable, example.com not, short timeouts); on failure, or when `devcontainer up` fails,
+  the agent is not started, the container is stopped and the error names the problem. `shell` warns.
 
 ## v0.6 (breaking)
 - One container per project instead of one shared container: labels `devcon.project` / `devcon.home`,
@@ -45,18 +39,28 @@ What changed for the user, newest last.
   Containers made by 0.5 are not used: start new ones with `git devcon run`.
 - Version history moved from README to this file.
 
-## v0.7 (breaking)
-- Fixed: `run` started the reference `init-firewall.sh` twice (postStartCommand via `devcon-firewall`, then
-  again from `run`); the second pass flushed the rules under DROP policies, timed out fetching GitHub ranges
-  and locked the network down, while `run` sat silent (its output went to a log file).
-- The firewall is Anthropic's reference one, run once by `postStartCommand`
-  (`sudo /usr/local/bin/init-firewall.sh`); git-devcon no longer runs it nor touches iptables.
-  **Breaking**: a `.devcon/devcontainer.json` from 0.6 (`"postStartCommand": "sudo /usr/local/bin/devcon-firewall"`)
-  is refused; set the command `run` prints, commit, then `git devcon down --rm && git devcon run`.
-- `devcon-firewall` only adds allowlisted domains to the reference ipset (`ipset add -exist`), as an
-  `&& sudo /usr/local/bin/devcon-firewall` step that `init` writes only when an allowlist has entries;
-  `run` refuses entries without the step. No lockdown, no marker file.
-- Allowlist changes apply when the container starts (`down`, then `run`), no longer on every `run`.
-- `run` checks the firewall before starting the agent (OUTPUT DROP, ESTABLISHED and allowed-domains rules,
-  api.anthropic.com reachable, example.com not, short timeouts); on failure, or when `devcontainer up` fails,
-  the agent is not started, the container is stopped and the error names the problem. `shell` warns.
+## v0.5
+- Renamed from git-airlock: command `git devcon` / `git-devcon`, in-container helper `devcon pull|push`,
+  env `DEVCON_*`, home `~/.git-devcon`, mounts `/devcon/in` and `/devcon/out`, ref `devcon/agent/work`.
+- Migrating: install the new script, run `git devcon init` in each project (fresh agent clone under
+  `~/.git-devcon`), recreate the container with `git devcon run`; then delete `~/.git-airlock` and the
+  old `git-airlock` binary.
+
+## v0.4
+- `merge` is folded into `in`: one command fetches, checks, scans and puts the changes in your working
+  tree uncommitted. BLOCK findings stop it before any file is written (`in --accept-risky`).
+- `in` refuses to apply over an unfinished merge, a dirty tree or another branch, and says what to do;
+  the bundle is still fetched into `devcon/agent/work` for `review`.
+
+## v0.3
+- `merge` leaves the agent's changes in your working tree uncommitted (review in `git status` / IDE,
+  then `git commit --no-edit` or `git merge --abort`); the risk gate runs before any file is written.
+- `in` prints the risk scan; `review` also shows the full diff; `shell` = bash in /workspace.
+- Risk scan: NUL-separated paths; BLOCK adds .claude/, .mcp.json, .lfsconfig, linter/test configs
+  (*.config.{js,cjs,mjs,ts}, .eslintrc.{js,cjs}, conftest.py, setup.py).
+- `out` writes the bundle outside the agent-writable inbox and renames it in.
+
+## v0.2
+- devcontainer = Anthropic's reference `.devcontainer` (Dockerfile + egress firewall) vendored at a pinned tag (`DEVCON_DC_TAG`), unmodified. git-devcon adds mounts/env via `devcontainer up --mount/--remote-env` (untested with a real Docker).
+- `git-devcon info` shows paths, devcontainer version and how to enter; printed after `init`.
+- Works as `git-devcon` or `git devcon`.
