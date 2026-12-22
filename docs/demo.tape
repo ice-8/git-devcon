@@ -13,7 +13,7 @@ Set Shell zsh
 Set Theme "Dracula"
 Set FontSize 22
 Set Width 1200
-Set Height 560
+Set Height 450
 Set Padding 20
 Set TypingSpeed 40ms
 
@@ -70,13 +70,13 @@ Sleep 2.5s
 Type "git devcon in"
 Enter
 Sleep 4s
-Type "git status"
+Type "git status --short"
 Enter
 Sleep 4s
 
 # final frame, also the cover: no prompt below the summary
 Hide
-Type@1ms `unfunction precmd; PROMPT=''; clear; print -P '%F{red}agent-clone $ git status      ->  !!! code from the agent ran on your host%f'; print -P '%F{green}my-repo $ git devcon in      ->  nothing ran, changes staged for review%f'; print; print 'github.com/ice-8/git-devcon'`
+Type@1ms `unfunction precmd; PROMPT=''; clear; printf '\e[31m%-28s->  %s\e[0m\n' 'agent-clone $ git status' '!!! code from the agent ran on your host'; printf '\e[32m%-28s->  %s\e[0m\n' 'my-repo $ git devcon in' 'nothing ran, changes staged for review'; print; print 'github.com/ice-8/git-devcon'`
 Enter
 Sleep 300ms
 Show
