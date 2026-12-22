@@ -152,6 +152,24 @@ stateDiagram-v2
   be the clone.
 - VS Code: Dev Containers: Attach to Running Container.
 
+## Teardown
+To remove everything and start over as a new user (default `DEVCON_HOME`; substitute yours). First make
+sure nothing is lost: `~/.git-devcon/projects/<name>` holds the agent's clone with any work not yet
+delivered, `~/.git-devcon/outbox` any bundles not yet taken in.
+
+```sh
+# containers of all projects (or `git-devcon down --rm` in each project)
+docker ps -aq --filter label=devcon.home="$HOME/.git-devcon" | xargs docker rm -f
+# volumes: Claude login, shell history
+docker volume ls -q | grep '^git-devcon-' | xargs docker volume rm
+# images: reference and base
+docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^git-devcon-(ref|base):' | xargs docker rmi
+# clones, inbox, outbox, vendored .devcontainer, overlay, global allowlist
+rm -rf ~/.git-devcon
+```
+
+`.devcon/` stays committed in your repo; for a first run from `init`, `git rm -r .devcon` and commit.
+
 ## Threat model
 | Vector | Handling |
 |---|---|
