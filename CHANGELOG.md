@@ -2,6 +2,9 @@
 
 What changed for the user, newest first.
 
+## v0.8.2
+- Fixed shellcheck findings (CI was red): selftest body in a function, `info` lists clones without `ls | grep`, install.sh guards its `rm -rf`.
+
 ## v0.8.1
 - MIT license.
 - CI: shellcheck, and `selftest` on Linux and macOS (stock bash 3.2).
