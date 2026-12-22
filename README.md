@@ -4,8 +4,8 @@ Run a coding agent (Claude Code) in a devcontainer on a **clone** of your repo, 
 with it through **bundle files**. The host never runs git inside anything the agent can write to.
 
 Why: any host-side `git` command in an agent-writable repo executes its `.git/config` and
-`.git/hooks` (core.fsmonitor, pager, hooksPath, aliases, ...). See CVE-2026-26268 (Cursor) and
-"Devcontainer Git Hooks Security" (milanjovanovic.tech). A read-only mount over `.git/hooks` does
+`.git/hooks` (core.fsmonitor, pager, hooksPath, aliases, ...). See [CVE-2026-26268](https://nvd.nist.gov/vuln/detail/CVE-2026-26268) (Cursor) and
+["Devcontainer Git Hooks Security"](https://milanjovanovic.tech/blog/devcontainer-git-hooks-escape) (milanjovanovic.tech). A read-only mount over `.git/hooks` does
 not help: the agent can rename `.git` and recreate it (verified experimentally).
 
 ## Install
@@ -118,6 +118,8 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 | `lib/template/` | files `init` writes: `.devcon/`, the agent's workspace notes, the global allowlist |
 | `test/selftest.sh` | `git-devcon selftest` |
 | `docs/` | diagrams, design, demo recording script |
+| `.devcon/` | this repo's own git-devcon config: git-devcon is developed with git-devcon (not used by the tool) |
+| `.github/workflows/ci.yml` | shellcheck, and `selftest` on Linux and on macOS with the stock bash 3.2 |
 
 ## Limitations
 - `run` with per-project containers is untested with a real Docker: `selftest` drives it through
@@ -131,3 +133,6 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 - How fast a broken reference firewall fails is up to `init-firewall.sh`: its `curl` to
   api.github.com/meta has no timeout of its own.
 - Risk scan is a heuristic, not a substitute for reading the diff.
+
+## License
+MIT, see [LICENSE](LICENSE).
