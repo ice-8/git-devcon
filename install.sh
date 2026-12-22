@@ -7,7 +7,7 @@ src=$(cd "$(dirname "$0")" && pwd -P)
 prefix="${1:-$HOME/.local}"
 share="$prefix/share/git-devcon" bin="$prefix/bin"
 mkdir -p "$share" "$bin"
-rm -rf "$share/lib" "$share/test"
+rm -rf "${share:?}/lib" "${share:?}/test"
 cp -R "$src/lib" "$src/test" "$share/"
 install -m 755 "$src/git-devcon" "$share/git-devcon"
 ln -sfn "$share/git-devcon" "$bin/git-devcon"

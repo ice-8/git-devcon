@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-VERSION="0.8.1"
+VERSION="0.8.2"
 # where this script really lives (install.sh links it into PATH); lib/ and test/ sit next to it
 SELF=$0
 while [ -L "$SELF" ]; do l=$(readlink "$SELF"); case "$l" in /*) SELF=$l;; *) SELF="$(dirname "$SELF")/$l";; esac; done
@@ -188,13 +188,13 @@ stop_running() {
 # arrays shared by up/exec (bash 3.2: only non-empty arrays are expanded)
 dc_setup() {
   case "$top" in *\"*|*\\*|*,*|*[[:cntrl:]]*) die "repository path must not contain quotes, backslashes, commas or control chars (it is used in mounts)";; esac
-  local ws="$DEVCON_HOME/containers/$name" vol
-  vol=$(login_volume)
+  local ws="$DEVCON_HOME/containers/$name" vol img
+  vol=$(login_volume); img=$(base_image)
   [ -L "$INBOX/$name" ] && die "$INBOX/$name is a symlink"
   mkdir -p "$ws" "$INBOX/$name" "$OUTBOX/$name"
   export DEVCON_NAME="$name" DEVCON_CLONE="$dest" DEVCON_CONFIG_DIR="$top/.devcon" DEVCON_FIREWALL_DIR="$FWDIR" \
          DEVCON_INBOX="$INBOX/$name" DEVCON_OUTBOX="$OUTBOX/$name" DEVCON_HELPER="$AGENTBIN/devcon" \
-         DEVCON_NOTES="$PROJECTS/CLAUDE.md" DEVCON_BASE_IMAGE="$(base_image)" \
+         DEVCON_NOTES="$PROJECTS/CLAUDE.md" DEVCON_BASE_IMAGE="$img" \
          DEVCON_CLAUDE_VOLUME="$vol" DEVCON_HISTORY_VOLUME="git-devcon-history-$name"
   # --workspace-folder is an empty host dir, NOT the clone: the devcontainer CLI
   # runs `git rev-parse` in it, and the host never runs git in the agent's clone
@@ -465,15 +465,16 @@ cmd_info() {
     info "  VS Code: Dev Containers: Attach to Running Container (.devcon/ is never offered for 'Reopen in Container')"
   fi
   info ""
-  info "agent clones: $(ls -1 "$PROJECTS" 2>/dev/null | grep -v '^CLAUDE.md$' | tr '\n' ' ')"
-  local f n
+  local f n clones=""
+  for f in "$PROJECTS"/*/; do [ -d "$f" ] && clones="$clones $(basename "$f")"; done
+  info "agent clones:$clones"
   for f in "$OUTBOX"/*/*.bundle; do
     [ -f "$f" ] || continue; n=$(basename "$f" .bundle)
     info "  pending from agent: $n  (cd to its repo, then: git-devcon in)"
   done
 }
 
-cmd_selftest() { . "$ROOT/test/selftest.sh"; }
+cmd_selftest() { . "$ROOT/test/selftest.sh"; selftest_main; }
 
 usage() {
   cat <<EOF
