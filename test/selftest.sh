@@ -71,6 +71,10 @@ selftest_main() {
   IA=$(al in --accept-risky 2>&1); check "in --accept-risky" test $? -eq 0
   check "host has agent file"            test -f "$P/code.txt"
   if printf '%s\n' "$IA" | grep -qF 'git diff --cached'; then ok "in says the changes are staged (git diff --cached)"; else bad "in staged hint"; fi
+  if printf '%s\n' "$IA" | grep -qx 'risk scan: 1 blocking' && printf '%s\n' "$IA" | grep -qx 'reject: git merge --abort' \
+     && [ "$(printf '%s\n' "$IA" | grep -c 'changed, ')" -eq 1 ] && ! printf '%s\n' "$IA" | grep -q 'Automatic merge'; then
+    ok "in output is compact (one stat, risk scan count, accept/reject, no git merge chatter)"; else bad "in compact output"; fi
+  if printf '%s\n' "$IA" | grep -q "$(printf '\033')"; then bad "in: no colour when stdout is not a terminal"; else ok "in: no colour when stdout is not a terminal"; fi
   check "in leaves changes uncommitted"  sh -c "git -C '$P' diff --cached --name-only | grep -qx code.txt"
   check "commit after review"            git -C "$P" commit -q --no-edit
   check "out"                            al out

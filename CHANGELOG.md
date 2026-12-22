@@ -2,13 +2,19 @@
 
 What changed for the user, newest first.
 
-## v0.9.2
+## v0.10
+- `in` prints less: the commits, one stat, `risk scan: N blocking` (then the findings), and
+  "staged, not committed" with the accept and reject commands on two lines. Gone: the `== risk scan` /
+  `== N blocking` lines, the second stat and git's "Automatic merge went well" (conflicts still show).
+  On a terminal the count is green at 0, red otherwise, and BLOCK lines are red; no colour when piped.
+  `review` is unchanged.
 - README, Limitations: the end-to-end test (macOS + Colima) no longer names a version; it says what CI
   covers (`shellcheck`, `selftest` on Linux and macOS, no container) and that Linux hosts are untested end to end.
-- docs/demo.tape: a new ~23 s demo, "attack, then defence", one attack: the agent's clone has
+- docs/demo.tape: a new ~25 s demo, "attack, then defence", one attack: the agent's clone has
   `core.fsmonitor` pointing at a script in its `.git/`; `git status` there runs it, `git devcon in` and
-  `git status` in your repo run nothing and stage the change. No docker or network needed; zsh with a
-  coloured prompt; records docs/demo.gif and docs/demo.mp4.
+  `git status` in your repo run nothing and stage the change. Ends on a two-line summary with the repo
+  URL (also a cover image). No docker or network needed; zsh with a coloured prompt; records
+  docs/demo.gif and docs/demo.mp4.
 
 ## v0.9.1
 - Fixed: after `./install.sh` or a second `run` with the container still there, `devcon` inside the
