@@ -2,6 +2,9 @@
 
 What changed for the user, newest first.
 
+## v0.7.2
+- README: Teardown section (remove containers, volumes, images and `~/.git-devcon` to start over).
+
 ## v0.7.1
 - README: sequence diagram of the whole cycle (`init`, `run`, `devcon push`, `in`, `out`) and state diagram of the container lifecycle.
 - This file is now newest first.
