@@ -44,3 +44,19 @@ What changed for the user, newest last.
 - Layout: bundles in `inbox/<name>/` and `outbox/<name>/`; inbox and helper mounted read-only.
   Containers made by 0.5 are not used: start new ones with `git devcon run`.
 - Version history moved from README to this file.
+
+## v0.7 (breaking)
+- Fixed: `run` started the reference `init-firewall.sh` twice (postStartCommand via `devcon-firewall`, then
+  again from `run`); the second pass flushed the rules under DROP policies, timed out fetching GitHub ranges
+  and locked the network down, while `run` sat silent (its output went to a log file).
+- The firewall is Anthropic's reference one, run once by `postStartCommand`
+  (`sudo /usr/local/bin/init-firewall.sh`); git-devcon no longer runs it nor touches iptables.
+  **Breaking**: a `.devcon/devcontainer.json` from 0.6 (`"postStartCommand": "sudo /usr/local/bin/devcon-firewall"`)
+  is refused; set the command `run` prints, commit, then `git devcon down --rm && git devcon run`.
+- `devcon-firewall` only adds allowlisted domains to the reference ipset (`ipset add -exist`), as an
+  `&& sudo /usr/local/bin/devcon-firewall` step that `init` writes only when an allowlist has entries;
+  `run` refuses entries without the step. No lockdown, no marker file.
+- Allowlist changes apply when the container starts (`down`, then `run`), no longer on every `run`.
+- `run` checks the firewall before starting the agent (OUTPUT DROP, ESTABLISHED and allowed-domains rules,
+  api.anthropic.com reachable, example.com not, short timeouts); on failure, or when `devcontainer up` fails,
+  the agent is not started, the container is stopped and the error names the problem. `shell` warns.
