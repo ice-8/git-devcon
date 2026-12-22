@@ -2,6 +2,9 @@
 
 What changed for the user, newest first.
 
+## v0.10.1
+- README: the demo GIF under the intro.
+
 ## v0.10
 - `in` prints less: the commits, one stat, `risk scan: N blocking` (then the findings), and
   "staged, not committed" with the accept and reject commands on two lines. Gone: the `== risk scan` /
