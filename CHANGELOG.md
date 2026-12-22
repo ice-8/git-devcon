@@ -2,6 +2,12 @@
 
 What changed for the user, newest first.
 
+## v0.9.1
+- Fixed: after `./install.sh` or a second `run` with the container still there, `devcon` inside the
+  container failed with "no such file or directory" (seen on macOS + Colima). The helper was replaced
+  with a new file, and the container's single-file mount kept pointing at the deleted one; it is now
+  rewritten in place. To repair a container that already has the problem: `git-devcon down --rm && git-devcon run`.
+
 ## v0.9
 - The agent follows your current branch: `out` (and `run`, `init`) publish the branch you are on, X;
   `devcon pull` switches the agent to `agent/X` (made from X the first time) and merges X; `devcon push`

@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-VERSION="0.9.0"
+VERSION="0.9.1"
 # where this script really lives (install.sh links it into PATH); lib/ and test/ sit next to it
 SELF=$0
 while [ -L "$SELF" ]; do l=$(readlink "$SELF"); case "$l" in /*) SELF=$l;; *) SELF="$(dirname "$SELF")/$l";; esac; done
@@ -78,7 +78,9 @@ render() {
 }
 
 # devcon (runs in the container) and the agent's workspace notes
-write_agent_helper() { install -m 755 "$LIB/devcon" "$AGENTBIN/devcon"; }
+# Rewrite in place (cp keeps the inode): a running container bind-mounts these single files,
+# and a replaced file (install, mv) leaves that mount on the deleted one ("no such file" on virtiofs).
+write_agent_helper() { cp "$LIB/devcon" "$AGENTBIN/devcon" && chmod 755 "$AGENTBIN/devcon"; }
 write_workspace_notes() { cp "$LIB/template/workspace-CLAUDE.md" "$PROJECTS/CLAUDE.md"; }
 
 # ------------------------------------------------ devcontainer (upstream) --

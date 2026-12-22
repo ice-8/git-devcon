@@ -136,7 +136,7 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 ## Limitations
 - Tested on macOS + Colima (Lima, virtiofs, uid 1000) with v0.8.3: per-project container, firewall
   check, agent, `in`/`out`. Linux hosts with uid != 1000 are untested.
-- `selftest`: 136 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
+- `selftest`: 138 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
   iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments and the firewall check
   against stubbed states). No docker needed; the reference `init-firewall.sh` itself is not exercised.
 - The firewall allows the IPs resolved when the container starts (as the reference does): a domain

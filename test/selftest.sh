@@ -50,7 +50,12 @@ selftest_main() {
   PSA='  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh && sudo /usr/local/bin/devcon-firewall",'
   check ".devcon: empty allowlist -> postStartCommand = reference firewall only" grep -qxF "$PSR" "$P/.devcon/devcontainer.json"
   check ".devcon: reference firewall started once (no second init-firewall.sh)" test "$(grep -c 'init-firewall' "$P/.devcon/devcontainer.json")" = 1
+  # hard links hold the old inodes, so a replaced file cannot get the same inode number back
+  ln "$AG" "$T/ag.link"; ln "$T/devcon/projects/CLAUDE.md" "$T/md.link"
   echo 'pypi.org' >> "$P/.devcon/allowlist.txt"; al init >/dev/null 2>&1
+  check "re-init rewrites the mounted helper and notes in place (same inode)" \
+    test "$AG" -ef "$T/ag.link" -a "$T/devcon/projects/CLAUDE.md" -ef "$T/md.link"
+  check "agent helper stays executable"  test -x "$AG"
   check "init keeps the owner's .devcon edits" sh -c "grep -qx 'pypi.org' '$P/.devcon/allowlist.txt' && grep -qxF '$PSR' '$P/.devcon/devcontainer.json'"
   rm "$P/.devcon/devcontainer.json"; al init >/dev/null 2>&1
   check ".devcon: allowlist entries -> '&& devcon-firewall' step" grep -qxF "$PSA" "$P/.devcon/devcontainer.json"
