@@ -138,7 +138,7 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
   (Lima, virtiofs, uid 1000). Linux hosts are untested end to end; with uid != 1000 the agent likely
   cannot write its clone.
 - CI runs `shellcheck` and `selftest` on Linux and macOS (stock bash 3.2); no container there.
-- `selftest`: 138 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
+- `selftest`: 140 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
   iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments and the firewall check
   against stubbed states). No docker needed; the reference `init-firewall.sh` itself is not exercised.
 - The firewall allows the IPs resolved when the container starts (as the reference does): a domain
