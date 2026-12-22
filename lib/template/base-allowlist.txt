@@ -1,0 +1,3 @@
+# git-devcon base allowlist: extra domains for EVERY project's container (one host name per line).
+# Per-project domains go to <your repo>/.devcon/allowlist.txt. Applied when a container starts
+# (git devcon down, then run); run tells you if a project's postStartCommand lacks the step.

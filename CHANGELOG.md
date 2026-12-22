@@ -2,6 +2,19 @@
 
 What changed for the user, newest first.
 
+## v0.8 (breaking: reinstall)
+- The script no longer carries other files inside it: the agent's `devcon`, the image overlay
+  (Dockerfile, `devcon-firewall`), the `.devcon/` templates and the selftest are files in `lib/` and
+  `test/`. What `init` writes is unchanged.
+- **Breaking**: `git-devcon` needs `lib/` next to it. Run `./install.sh` again: it now copies the tree to
+  `~/.local/share/git-devcon` and links `~/.local/bin/git-devcon` (argument: a prefix, default `~/.local`).
+- The base image is now `git-devcon-base:0.8.0-<tag>` (rebuilt on the next `run`); recreate running
+  containers with `down --rm`, then `run`. `~/.git-devcon/overlay` is no longer used and can be deleted.
+- Removed the `merge` stub (an error message pointing to `in` since 0.4).
+- README rewritten: install, quick start, short how it works and threat model, command and settings
+  tables, layout. Diagrams moved to docs/diagrams.md, container details and the full threat table
+  to docs/design.md. docs/demo.tape records a demo GIF with VHS.
+
 ## v0.7.2
 - README: Teardown section (remove containers, volumes, images and `~/.git-devcon` to start over).
 

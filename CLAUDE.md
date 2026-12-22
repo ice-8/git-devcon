@@ -1,6 +1,7 @@
 # git-devcon
 
-Single bash script (`git-devcon`), Bash 3.2 compatible (stock macOS): no bash 4 features, no new dependencies.
+One bash script (`git-devcon`) plus the files it uses in `lib/` and its selftest in `test/selftest.sh`;
+no code generated from heredocs inside the script. Bash 3.2 compatible (stock macOS): no bash 4 features, no new dependencies.
 Do not add commands or features beyond what was discussed; the script was already trimmed once as overloaded.
 
 ## Versioning
