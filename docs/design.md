@@ -45,7 +45,7 @@ How git-devcon sets up containers and what each defence is for. The README has t
 | Malicious tree (`.git` entry) in a bundle | quarantine bare repo + `fsckObjects` (plain bundle fetch does not fsck in git 2.43) |
 | Garbage/huge/symlinked bundle | `bundle verify`, size cap, symlink refused |
 | Unreachable secrets copied into clone | `clone --no-local` copies reachable objects only |
-| Malicious content merged into main (.vscode, .devcontainer, .devcon, .claude, .mcp.json, .lfsconfig, CI, Makefile, symlinks, submodules, terraform local-exec ...) | risk scan (NUL-separated paths, so quoting tricks do not hide a file), gate in `in` |
+| Malicious content merged into your branch (.vscode, .devcontainer, .devcon, .claude, .mcp.json, .lfsconfig, CI, Makefile, symlinks, submodules, terraform local-exec ...) | risk scan (NUL-separated paths, so quoting tricks do not hide a file), gate in `in` |
 | Files that run by themselves once on disk (IDE settings/tasks, linter/test configs like eslint.config.js, conftest.py) | the gate runs BEFORE `in` writes files: BLOCK for .vscode/.claude, linter/test configs etc. Everything else you run yourself is covered by your review |
 | Agent changes its container config (.devcon/, .devcontainer/) | BLOCK, plus a separate diff of these files with lines marked `!!` (lifecycle commands incl. initializeCommand, mounts/workspaceMount, runArgs: --privileged, --network=host, --cap-add, docker.sock, sudoers, curl\|sh); `run` uses only your committed copy |
 | Agent widens its own network access | allowlists are read-only mounts from your side; the sudoers line allows the firewall script without arguments |

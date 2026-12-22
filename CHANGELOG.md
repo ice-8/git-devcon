@@ -2,6 +2,19 @@
 
 What changed for the user, newest first.
 
+## v0.9
+- The agent follows your current branch: `out` (and `run`, `init`) publish the branch you are on, X;
+  `devcon pull` switches the agent to `agent/X` (made from X the first time) and merges X; `devcon push`
+  sends `agent/X`; `in` and `review` take `agent/X` into X. A feature-branch + PR flow works, and the
+  agent keeps one branch per branch of yours. See "Branches" in the README.
+- `out` warns when the outbox holds the agent's work for another branch that `in` has not taken.
+- **Breaking:** `DEVCON_BASE` and `DEVCON_BRANCH` are gone. The agent's branch for `main` is
+  `agent/main` (was `agent/work`); in an existing clone `devcon pull` switches to it and leaves
+  `agent/work` as it is. `out`, `in`, `review`, `run` refuse a detached HEAD and your branches `agent`
+  or `agent/*`. Branch names: letters, digits, `. _ / + -`.
+- **Breaking:** the agent's workspace notes (`~/.git-devcon/projects/CLAUDE.md`) are rewritten on
+  every `init` and `run` (they describe the branch flow); edits there are not kept.
+
 ## v0.8.3
 - README: Limitations say where `run` was tested for real (macOS + Colima, v0.8.3); the "Why" paragraph states the risk precisely (which git commands run which code).
 - README and SECURITY.md: the repository URL (https://github.com/ice-8/git-devcon) for cloning and private vulnerability reports.

@@ -1,26 +1,38 @@
 #!/usr/bin/env bash
 # devcon - runs INSIDE the container (installed by git-devcon)
-#   devcon pull   merge the human's latest base branch into your work branch
-#   devcon push   hand your commits to the human (bundle file)
-: "${DEVCON_BASE:=main}" "${DEVCON_BRANCH:=agent/work}"
+#   devcon pull   take the human's branch X from the inbox, switch to agent/X, merge X into it
+#   devcon push   hand the commits of the current agent/X to the human (bundle file)
 set -euo pipefail
 IN="${DEVCON_IN:-/devcon/in}"; OUT="${DEVCON_OUT:-/devcon/out}"
-top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "devcon: run inside a project dir" >&2; exit 1; }
+die() { echo "devcon: $*" >&2; exit 1; }
+top=$(git rev-parse --show-toplevel 2>/dev/null) || die "run inside a project dir"
 name=$(basename "$top"); cd "$top"
-[ "$(git branch --show-current)" = "$DEVCON_BRANCH" ] || { echo "devcon: switch to branch '$DEVCON_BRANCH'" >&2; exit 1; }
+cur=$(git branch --show-current)
 case "${1:-}" in
   pull)
-    git diff --quiet && git diff --cached --quiet || { echo "devcon: commit first" >&2; exit 1; }
-    [ -f "$IN/$name.bundle" ] || { echo "devcon: no snapshot from the human yet" >&2; exit 1; }
-    git fetch -q --no-tags "$IN/$name.bundle" "+refs/heads/$DEVCON_BASE:refs/heads/$DEVCON_BASE"
-    git merge --no-edit "$DEVCON_BASE";;
+    git diff --quiet && git diff --cached --quiet || die "commit first"
+    b="$IN/$name.bundle"
+    [ -f "$b" ] || die "no snapshot from the human yet"
+    base=$(git bundle list-heads "$b" | sed -n 's|^[0-9a-f]* refs/heads/||p' | head -1)
+    [ -n "$base" ] || die "the inbox bundle names no branch"
+    work="agent/$base"
+    [ "$cur" != "$base" ] || git switch -q --detach   # never fetch into the checked-out branch
+    git fetch -q --no-tags "$b" "+refs/heads/$base:refs/heads/$base"
+    if [ "$cur" != "$work" ]; then
+      if git rev-parse -q --verify "refs/heads/$work" >/dev/null; then git switch -q "$work"
+      else git switch -q -c "$work" "$base"; fi
+      echo "devcon: on $work (the human's branch: $base)"
+    fi
+    git merge --no-edit "$base";;
   push)
-    n=$(git rev-list --count "$DEVCON_BASE..$DEVCON_BRANCH")
+    case "$cur" in agent/?*) base=${cur#agent/};; *) die "not on an agent/<branch> (devcon pull switches to it)";; esac
+    git rev-parse -q --verify "refs/heads/$base" >/dev/null || die "no branch '$base': devcon pull first"
+    n=$(git rev-list --count "$base..$cur")
     [ "$n" -gt 0 ] || { echo "devcon: nothing to send"; exit 0; }
     git diff --quiet && git diff --cached --quiet || echo "devcon: warning: uncommitted changes are NOT sent" >&2
     tmp="$OUT/.$name.$$.bundle"
-    git bundle create -q "$tmp" "$DEVCON_BASE..$DEVCON_BRANCH"
+    git bundle create -q "$tmp" "$base..$cur"
     mv -f "$tmp" "$OUT/$name.bundle"
-    echo "devcon: sent $n commit(s)";;
+    echo "devcon: sent $n commit(s) of $cur";;
   *) echo "usage: devcon {pull|push}" >&2; exit 2;;
 esac

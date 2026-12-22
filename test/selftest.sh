@@ -12,7 +12,7 @@ selftest_main() {
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   unset GIT_DIR GIT_WORK_TREE
   local PASS=0 FAIL=0 MARK="$T/PWNED" P="$T/proj" C="$T/devcon/projects/proj" U="$T/upstream"
-  local AG="$T/devcon/agent-bin/devcon" IN="$T/devcon/inbox/proj" OUT="$T/devcon/outbox/proj" B="$DEVCON_BRANCH"
+  local AG="$T/devcon/agent-bin/devcon" IN="$T/devcon/inbox/proj" OUT="$T/devcon/outbox/proj" B=agent/main
 
   ok()  { PASS=$((PASS+1)); printf '  PASS  %s\n' "$1"; }
   bad() { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; }
@@ -105,6 +105,41 @@ selftest_main() {
   git init -q "$T/empty"
   EI=$(cd "$T/empty" && bash "$SELF" init 2>&1)
   if printf '%s\n' "$EI" | grep -q 'first commit'; then ok "init on empty repo asks for a first commit"; else bad "init on empty repo message"; fi
+
+  info "-- branches (your current branch X <-> agent/X)"
+  local RB
+  git -C "$P" switch -q -c feature; echo f > "$P/feat.txt"; git -C "$P" add feat.txt; git -C "$P" commit -qm feat
+  check "out publishes the current branch" sh -c "cd '$P' && bash '$SELF' out && git bundle list-heads '$IN/proj.bundle' | grep -q ' refs/heads/feature\$'"
+  check "agent pull: switches to agent/feature" sh -c "cd '$C' && DEVCON_IN='$IN' DEVCON_OUT='$OUT' bash '$AG' pull && test \"\$(git branch --show-current)\" = agent/feature"
+  check "agent/feature has the host's feature commit" test -f "$C/feat.txt"
+  echo g > "$C/feat2.txt"; git -C "$C" add feat2.txt; git -C "$C" commit -qm feat2
+  check "agent push sends agent/feature" sh -c "cd '$C' && DEVCON_IN='$IN' DEVCON_OUT='$OUT' bash '$AG' push | grep -q 'agent/feature' && git bundle list-heads '$OUT/proj.bundle' | grep -q ' refs/heads/agent/feature\$'"
+  git -C "$P" switch -q main
+  RB=$(al in 2>&1)
+  if [ $? -ne 0 ] && printf '%s\n' "$RB" | grep -q 'no work for main, only for: feature'; then ok "in on main refuses agent/feature work, names feature"; else bad "in on the wrong branch"; fi
+  RB=$(al out 2>&1)
+  if printf '%s\n' "$RB" | grep -q "work for feature that 'in' has not taken"; then ok "out warns about work for another branch not taken"; else bad "out pending warning"; fi
+  git -C "$P" switch -q feature
+  check "in on feature stages agent/feature" sh -c "cd '$P' && bash '$SELF' in && git diff --cached --name-only | grep -qx feat2.txt"
+  git -C "$P" commit -q --no-edit; git -C "$P" switch -q main
+  RB=$(al out 2>&1)
+  if printf '%s\n' "$RB" | grep -q 'not taken'; then bad "out quiet once in took the work"; else ok "out quiet once in took the work"; fi
+  check "agent pull: back on $B" sh -c "cd '$C' && DEVCON_IN='$IN' DEVCON_OUT='$OUT' bash '$AG' pull && test \"\$(git branch --show-current)\" = '$B' && test ! -e feat.txt"
+  check "agent/feature kept in the clone" git -C "$C" rev-parse -q --verify refs/heads/agent/feature
+  git -C "$C" switch -q -c agent/work
+  check "agent pull from an old agent/work clone: switches to $B" sh -c "cd '$C' && DEVCON_IN='$IN' DEVCON_OUT='$OUT' bash '$AG' pull && test \"\$(git branch --show-current)\" = '$B'"
+  git -C "$C" branch -q -D agent/work
+  git -C "$C" switch -q main
+  checkno "agent push refuses outside agent/<branch>" agent push
+  git -C "$C" switch -q "$B"
+  git -C "$P" checkout -q --detach
+  RB=$(al out 2>&1)
+  if [ $? -ne 0 ] && printf '%s\n' "$RB" | grep -q 'detached HEAD'; then ok "out refuses a detached HEAD"; else bad "out on detached HEAD"; fi
+  git -C "$P" switch -q -c agent/x
+  RB=$(al out 2>&1)
+  if [ $? -ne 0 ] && printf '%s\n' "$RB" | grep -q 'reserved'; then ok "out refuses an agent/* branch of yours"; else bad "out on agent/*"; fi
+  git -C "$P" switch -q main; git -C "$P" branch -q -D agent/x
+  agent push >/dev/null 2>&1
 
   info "-- container per project (docker/devcontainer stubs)"
   export DCLOG="$T/dc.log"; mkdir -p "$T/dcbin"

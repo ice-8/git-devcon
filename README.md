@@ -23,14 +23,28 @@ Needs bash (3.2 is enough) and git; for the container: docker and the
     git devcon run           # container, firewall check, agent; the agent ends with `devcon push`
     git devcon in            # checks the agent's commits, stages them (git diff --cached), no commit
     git commit --no-edit     # accept (or: git merge --abort)
-    git devcon out           # publish the new main for the agent
+    git devcon out           # publish your branch again for the agent
+
+## Branches
+The agent works on the branch you are on. For your branch X it has `agent/X` in its clone; `in`
+takes `agent/X` into X. A feature branch for a PR:
+
+    git switch -c feature    # from an up-to-date main
+    git devcon out           # or run; tell the agent: devcon pull (it switches to agent/feature)
+    git devcon in            # on feature: the agent's work for feature, staged
+    git commit --no-edit && git push origin feature   # then open the PR as usual
+
+To move the agent to another branch: `git switch other && git devcon out`, and tell it `devcon pull`
+(it commits first). Its branches stay in its clone, so you can come back to one later. The outbox holds
+one bundle, for the agent's current branch: `out` warns when it holds work for another branch that
+`in` has not taken (switch to that branch, then `in`). Your branches `agent` and `agent/*` are refused.
 
 ## How it works
-- `init` makes the agent's clone in `~/.git-devcon/projects/<name>`: no remotes, branch `agent/work`.
+- `init` makes the agent's clone in `~/.git-devcon/projects/<name>`: no remotes, branch `agent/<your branch>`.
 - `run` starts one container per project from Anthropic's reference devcontainer, with its egress
   firewall, checks the firewall, and starts the agent there. The container sees only its clone.
-- Work crosses only as bundle files: `out` puts your `main` in the inbox, the agent's `devcon push`
-  puts `agent/work` in the outbox.
+- Work crosses only as bundle files: `out` puts your current branch X in the inbox, the agent's
+  `devcon push` puts `agent/X` in the outbox.
 - `in` unpacks the bundle into a throw-away repo with strict fsck, scans the diff for risky files and
   stops on findings, then merges without committing: the changes are staged, see them with `git diff --cached`.
 
@@ -40,13 +54,13 @@ Container setup and the full threat table: [docs/design.md](docs/design.md).
 ## Commands
 | Command | What it does |
 |---|---|
-| `init` | once per project: agent clone, `.devcon/` in your repo, publish `main`, print `info` |
-| `run` | publish `main`, start this project's container, check the firewall, `devcon pull`, start the agent |
+| `init` | once per project: agent clone, `.devcon/` in your repo, publish your branch, print `info` |
+| `run` | publish your branch, start this project's container, check the firewall, `devcon pull`, start the agent |
 | `shell` | bash inside this project's container |
 | `down [--rm]` | stop this project's container (`--rm`: also remove it; volumes are kept) |
 | `in [--accept-risky]` | take the agent's bundle and stage its changes without committing (`git diff --cached`) |
 | `review` | commits, stat, risk scan, container config diff, full diff of the last bundle |
-| `out` | publish `main` for the agent (after you commit) |
+| `out` | publish your current branch for the agent (after you commit) |
 | `info` | paths, images, this project's container, how to enter or stop it, pending bundles |
 | `update-devcontainer` | re-fetch the reference devcontainer, rebuild the base image |
 | `selftest` | hostile clone, hostile bundles, firewall and config tests (no docker needed) |
@@ -58,8 +72,6 @@ Inside the container the agent has `devcon pull` and `devcon push`.
 | Variable | Default | |
 |---|---|---|
 | `DEVCON_HOME` | `~/.git-devcon` | clones, inbox, outbox, vendored devcontainer |
-| `DEVCON_BASE` | `main` | your branch |
-| `DEVCON_BRANCH` | `agent/work` | the agent's branch |
 | `DEVCON_AGENT_CMD` | `claude` | what `run` starts in the container |
 | `DEVCON_DC_REPO` | `https://github.com/anthropics/claude-code` | where the reference devcontainer comes from |
 | `DEVCON_DC_TAG` | pinned tag | its tag |
@@ -124,7 +136,7 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 ## Limitations
 - Tested on macOS + Colima (Lima, virtiofs, uid 1000) with v0.8.3: per-project container, firewall
   check, agent, `in`/`out`. Linux hosts with uid != 1000 are untested.
-- `selftest`: 122 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
+- `selftest`: 136 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
   iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments and the firewall check
   against stubbed states). No docker needed; the reference `init-firewall.sh` itself is not exercised.
 - The firewall allows the IPs resolved when the container starts (as the reference does): a domain

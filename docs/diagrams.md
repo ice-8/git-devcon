@@ -12,15 +12,15 @@ sequenceDiagram
 
     Note over You,C: init, once per project
     You->>H: git-devcon init
-    H->>H: clone without remotes, branch agent/work
+    H->>H: clone without remotes, branch agent/X (X = your current branch)
     H->>You: .devcon/ in your repo
-    H->>B: inbox: main
+    H->>B: inbox: X
     You->>You: review and commit .devcon/
 
     Note over You,C: run
     You->>H: git-devcon run
     H->>H: check .devcon/ (committed, firewall command present)
-    H->>B: inbox: main
+    H->>B: inbox: X
     H->>H: build the base image if missing
     H->>C: devcontainer up
     opt container was not running
@@ -32,15 +32,15 @@ sequenceDiagram
         H-->>You: error, agent not started
     else firewall works
         H->>C: devcon pull
-        B->>C: main, merged into agent/work
+        B->>C: X, merged into agent/X (devcon pull switches to it)
         H->>C: start the agent
         C->>C: agent edits and commits
-        C->>B: devcon push, outbox: agent/work
+        C->>B: devcon push, outbox: agent/X
     end
 
     Note over You,C: in
     You->>H: git-devcon in
-    B->>H: agent/work
+    B->>H: agent/X (you are on X)
     H->>H: verify, quarantine repo, strict fsck, risk scan
     alt bundle rejected or BLOCK findings
         H-->>You: nothing applied (after review: in --accept-risky for findings)
@@ -51,7 +51,7 @@ sequenceDiagram
 
     Note over You,C: next round
     You->>H: git-devcon out
-    H->>B: inbox: new main
+    H->>B: inbox: X again, or another branch you switched to
     C->>C: devcon pull, continue
 ```
 
