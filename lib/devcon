@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# devcon - runs INSIDE the container (installed by git-devcon)
+#   devcon pull   merge the human's latest base branch into your work branch
+#   devcon push   hand your commits to the human (bundle file)
+: "${DEVCON_BASE:=main}" "${DEVCON_BRANCH:=agent/work}"
+set -euo pipefail
+IN="${DEVCON_IN:-/devcon/in}"; OUT="${DEVCON_OUT:-/devcon/out}"
+top=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "devcon: run inside a project dir" >&2; exit 1; }
+name=$(basename "$top"); cd "$top"
+[ "$(git branch --show-current)" = "$DEVCON_BRANCH" ] || { echo "devcon: switch to branch '$DEVCON_BRANCH'" >&2; exit 1; }
+case "${1:-}" in
+  pull)
+    git diff --quiet && git diff --cached --quiet || { echo "devcon: commit first" >&2; exit 1; }
+    [ -f "$IN/$name.bundle" ] || { echo "devcon: no snapshot from the human yet" >&2; exit 1; }
+    git fetch -q --no-tags "$IN/$name.bundle" "+refs/heads/$DEVCON_BASE:refs/heads/$DEVCON_BASE"
+    git merge --no-edit "$DEVCON_BASE";;
+  push)
+    n=$(git rev-list --count "$DEVCON_BASE..$DEVCON_BRANCH")
+    [ "$n" -gt 0 ] || { echo "devcon: nothing to send"; exit 0; }
+    git diff --quiet && git diff --cached --quiet || echo "devcon: warning: uncommitted changes are NOT sent" >&2
+    tmp="$OUT/.$name.$$.bundle"
+    git bundle create -q "$tmp" "$DEVCON_BASE..$DEVCON_BRANCH"
+    mv -f "$tmp" "$OUT/$name.bundle"
+    echo "devcon: sent $n commit(s)";;
+  *) echo "usage: devcon {pull|push}" >&2; exit 2;;
+esac
