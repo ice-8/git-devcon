@@ -134,8 +134,10 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 | `.github/workflows/ci.yml` | shellcheck, and `selftest` on Linux and on macOS with the stock bash 3.2 |
 
 ## Limitations
-- Tested on macOS + Colima (Lima, virtiofs, uid 1000) with v0.8.3: per-project container, firewall
-  check, agent, `in`/`out`. Linux hosts with uid != 1000 are untested.
+- End to end (per-project container, firewall check, agent, `in`/`out`): tested on macOS + Colima
+  (Lima, virtiofs, uid 1000). Linux hosts are untested end to end; with uid != 1000 the agent likely
+  cannot write its clone.
+- CI runs `shellcheck` and `selftest` on Linux and macOS (stock bash 3.2); no container there.
 - `selftest`: 138 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
   iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments and the firewall check
   against stubbed states). No docker needed; the reference `init-firewall.sh` itself is not exercised.

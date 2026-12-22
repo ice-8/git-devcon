@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-VERSION="0.9.1"
+VERSION="0.9.2"
 # where this script really lives (install.sh links it into PATH); lib/ and test/ sit next to it
 SELF=$0
 while [ -L "$SELF" ]; do l=$(readlink "$SELF"); case "$l" in /*) SELF=$l;; *) SELF="$(dirname "$SELF")/$l";; esac; done
