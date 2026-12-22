@@ -12,7 +12,7 @@ not help: the agent can rename `.git` and recreate it (verified experimentally).
     cd ~/scripts/myproj
     git-devcon init      # once: clone (no remotes, branch agent/work) into ~/.git-devcon/projects/myproj,
                           # and .devcon/ (container config) in YOUR repo: review it, commit it
-    git-devcon run       # publish main, start this project's container, firewall, `devcon pull`, agent
+    git-devcon run       # publish main, start this project's container, check its firewall, `devcon pull`, agent
     # agent commits, runs `devcon push`
     git-devcon in        # bundle -> verify -> quarantine repo -> strict fsck -> risk scan, then the
                           # changes land in your working tree UNCOMMITTED (BLOCK findings: nothing is
@@ -44,11 +44,18 @@ DEVCON_DC_REPO, DEVCON_DC_TAG, DEVCON_MAX_BUNDLE_MB, DEVCON_LOGIN.
 
   `run` reads it only from your repo, never from the agent's clone, and refuses while `.devcon/` has
   uncommitted changes, so an agent edit counts only after you accepted it with `in` and committed it.
-- **Firewall**: `devcon-firewall` runs the reference `init-firewall.sh`, then resolves the domains of
-  `~/.git-devcon/firewall/allowlist.txt` (all projects) and `.devcon/allowlist.txt` (both mounted
-  read-only) and adds their IPs to the same ipset (`-exist`: CDNs share IPs). Any error drops all
-  traffic except loopback. `run` re-applies it every time (a new domain = commit + `run`, no rebuild)
-  and does not start the agent unless it succeeded.
+- **Firewall**: Anthropic's reference firewall plus an optional project allowlist; git-devcon only
+  checks it before starting the agent. `postStartCommand` is the reference
+  `sudo /usr/local/bin/init-firewall.sh`; when `~/.git-devcon/firewall/allowlist.txt` (all projects)
+  or `.devcon/allowlist.txt` (both mounted read-only) has entries, it is followed by
+  `&& sudo /usr/local/bin/devcon-firewall`, which only adds the domains' IPs to the reference ipset
+  (`ipset add -exist`, no iptables). `init` writes the matching command; `run` refuses a config whose
+  `postStartCommand` lacks the reference script, or lacks the step while an allowlist has entries.
+  Allowlists apply when the container starts: after a change, `down`, then `run`. Before the agent
+  starts, `run` checks: OUTPUT policy DROP, ESTABLISHED and `allowed-domains` rules present,
+  api.anthropic.com reachable, example.com not (3-8 s timeouts). If anything fails (or
+  `postStartCommand` fails) the agent is not started, the container is stopped and the error says
+  what is wrong; recreate it with `down --rm` + `run`. `shell` runs the same check and warns.
 - **Claude login**: `DEVCON_LOGIN=project` (default) keeps a volume per project
   (`git-devcon-claude-<name>`, one `/login` per project); `shared` uses one volume `git-devcon-claude`
   for all. The default is per project because `~/.claude` holds settings, hooks and plugins that run,
@@ -69,7 +76,7 @@ DEVCON_DC_REPO, DEVCON_DC_TAG, DEVCON_MAX_BUNDLE_MB, DEVCON_LOGIN.
 | Files that run by themselves once on disk (IDE settings/tasks, linter/test configs like eslint.config.js, conftest.py) | the gate runs BEFORE `in` writes files: BLOCK for .vscode/.claude, linter/test configs etc. Everything else you run yourself is covered by your review |
 | Agent changes its container config (.devcon/, .devcontainer/) | BLOCK, plus a separate diff of these files with lines marked `!!` (lifecycle commands incl. initializeCommand, mounts/workspaceMount, runArgs: --privileged, --network=host, --cap-add, docker.sock, sudoers, curl\|sh); `run` uses only your committed copy |
 | Agent widens its own network access | allowlists are read-only mounts from your side; the sudoers line allows the firewall script without arguments |
-| Firewall setup fails | fail-closed (all traffic but loopback dropped), agent not started |
+| Firewall setup fails or is missing (e.g. after `docker restart`) | `run` checks the result before every agent start: agent not started, container stopped |
 | One project's agent reaches another project | separate containers, clones, inbox/outbox; login volume per project by default |
 | Agent pre-plants symlinks in the inbox | inbox is mounted read-only; host writes bundles in `meta/` (not mounted) and renames them into the inbox |
 | Agent exfiltrates over network | the reference egress firewall plus your allowlists; the outbox is writable by design |
@@ -78,9 +85,12 @@ DEVCON_DC_REPO, DEVCON_DC_TAG, DEVCON_MAX_BUNDLE_MB, DEVCON_LOGIN.
 - `run` with per-project containers is untested with a real Docker: `selftest` drives it through
   docker/devcontainer stubs. The earlier single-container layout was seen working on macOS + Lima
   (virtiofs, uid 1000). Linux hosts with uid != 1000 are untested.
-- `selftest`: 100 checks (git logic incl. hostile clone and bundles, firewall script with stubbed
-  iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments). No docker needed.
-- The firewall allows the IPs resolved at `run` time (as the reference does): a domain whose IPs change
-  needs another `run`.
+- `selftest`: 119 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
+  iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments and the firewall check
+  against stubbed states). No docker needed; the reference `init-firewall.sh` itself is not exercised.
+- The firewall allows the IPs resolved when the container starts (as the reference does): a domain
+  whose IPs change needs `down` + `run`.
+- How fast a broken reference firewall fails is up to `init-firewall.sh`: its `curl` to
+  api.github.com/meta has no timeout of its own.
 - Risk scan is a heuristic, not a substitute for reading the diff.
 - Bash 3.2 compatible; needs git, and docker + devcontainer CLI for `run`, `shell`, `down`.

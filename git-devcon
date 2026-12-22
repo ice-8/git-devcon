@@ -13,7 +13,7 @@
 #
 set -euo pipefail
 
-VERSION="0.6.0"
+VERSION="0.7.0"
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"
 
 DEVCON_HOME="${DEVCON_HOME:-$HOME/.git-devcon}"
@@ -49,7 +49,8 @@ layout() {
   DCCFG="$DCDIR/devcontainer.json"; OVERLAY="$DEVCON_HOME/overlay"; FWDIR="$DEVCON_HOME/firewall"
   [ -f "$FWDIR/allowlist.txt" ] || cat > "$FWDIR/allowlist.txt" <<'EOF'
 # git-devcon base allowlist: extra domains for EVERY project's container (one host name per line).
-# Per-project domains go to <your repo>/.devcon/allowlist.txt. Applied on every `git devcon run`.
+# Per-project domains go to <your repo>/.devcon/allowlist.txt. Applied when a container starts
+# (git devcon down, then run); run tells you if a project's postStartCommand lacks the step.
 EOF
 }
 
@@ -134,12 +135,28 @@ dc_install() {
 }
 
 # ------------------------------------------------------ overlay (ours) ------
+# The firewall is the reference one: postStartCommand runs the unmodified
+# init-firewall.sh, git-devcon never reconfigures iptables nor re-runs it.
 # Everything git-devcon adds sits in a second image layer on top of the
-# unmodified reference image: a firewall script that runs the reference
-# init-firewall.sh and then adds allowlisted domains to the same ipset, and a
-# sudoers line that lets the container user run exactly that script, no args.
+# unmodified reference image: a script that only ADDS allowlisted domains to the
+# reference ipset (an optional "&& step" after init-firewall.sh), and a sudoers
+# line that lets the container user run exactly that script, no args.
 ref_image()  { printf 'git-devcon-ref:%s' "$DEVCON_DC_TAG"; }
 base_image() { printf 'git-devcon-base:%s-%s' "$VERSION" "$DEVCON_DC_TAG"; }
+REF_FW=/usr/local/bin/init-firewall.sh
+ADD_FW=/usr/local/bin/devcon-firewall
+
+# number of entries (not comments or blank lines) in the given allowlists
+allowlist_count() { cat "$@" 2>/dev/null | sed 's/#.*//' | tr -d '\r' | grep -c '[^[:space:]]' || true; }
+# postStartCommand for a project: reference firewall, plus the allowlist step
+# only when the base or project allowlist has entries
+post_start_cmd() {
+  if [ "$(allowlist_count "$FWDIR/allowlist.txt" "$1")" -gt 0 ]; then
+    printf 'sudo %s && sudo %s' "$REF_FW" "$ADD_FW"
+  else
+    printf 'sudo %s' "$REF_FW"
+  fi
+}
 
 write_overlay() {
   local o=$1
@@ -159,35 +176,18 @@ USER node
 EOF
   cat > "$o/devcon-firewall" <<'EOF'
 #!/bin/bash
-# devcon-firewall (git-devcon overlay): runs the reference init-firewall.sh, then
-# adds the domains of the base and project allowlists (read-only mounts) to its
-# ipset. Fail-closed: on any error everything but loopback is dropped and the
-# marker that `git devcon run` checks before starting the agent is not written.
+# devcon-firewall (git-devcon overlay): adds the domains of the base and project
+# allowlists (read-only mounts) to the ipset of the reference firewall. Runs as
+# "sudo /usr/local/bin/init-firewall.sh && sudo /usr/local/bin/devcon-firewall"
+# in postStartCommand. Only adds (ipset add -exist): no iptables, no flush, so
+# running it again changes nothing. `git devcon run` checks the result.
 set -euo pipefail
-REF=/usr/local/bin/init-firewall.sh
 LISTS="/devcon/base/allowlist.txt /devcon/config/allowlist.txt"
-OK=/run/devcon-firewall.ok
 SET=allowed-domains
 # selftest hook; never honoured under sudo (which also resets the environment)
-if [ "${DEVCON_FW_TEST:-}" = 1 ] && [ -z "${SUDO_USER:-}" ]; then
-  REF=$DEVCON_FW_REF; LISTS=$DEVCON_FW_LISTS; OK=$DEVCON_FW_OK
-fi
-lockdown() {
-  iptables -P INPUT DROP; iptables -P FORWARD DROP; iptables -P OUTPUT DROP
-  iptables -F INPUT; iptables -F OUTPUT
-  iptables -A INPUT -i lo -j ACCEPT; iptables -A OUTPUT -o lo -j ACCEPT
-}
-finish() {
-  local rc=$?
-  if [ "$rc" -ne 0 ]; then
-    echo "devcon-firewall: FAILED (exit $rc), network locked down" >&2
-    lockdown || true
-  fi
-  exit "$rc"
-}
-rm -f "$OK"
-trap finish EXIT
-"$REF"
+if [ "${DEVCON_FW_TEST:-}" = 1 ] && [ -z "${SUDO_USER:-}" ]; then LISTS=$DEVCON_FW_LISTS; fi
+ipset -n list "$SET" >/dev/null 2>&1 \
+  || { echo "devcon-firewall: no ipset $SET - the reference init-firewall.sh did not run" >&2; exit 1; }
 re_domain='^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$'
 re_ip='^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'
 for list in $LISTS; do
@@ -204,13 +204,12 @@ for list in $LISTS; do
     [ -n "$ips" ] || { echo "devcon-firewall: $list:$n: cannot resolve $d" >&2; exit 1; }
     for ip in $ips; do
       [[ $ip =~ $re_ip ]] || { echo "devcon-firewall: invalid IP for $d: $ip" >&2; exit 1; }
-      # -exist: CDNs share IPs (pypi.org and files.pythonhosted.org), not an error
+      # -exist: CDNs share IPs (pypi.org and files.pythonhosted.org), and a second run is a no-op
       ipset -exist add "$SET" "$ip"
       echo "devcon-firewall: $d -> $ip"
     done
   done < "$list"
 done
-touch "$OK"
 echo "devcon-firewall: allowlists applied"
 EOF
   chmod 755 "$o/devcon-firewall"
@@ -243,6 +242,38 @@ config_ready() {
   [ -f "$c/devcontainer.json" ] || die "no .devcon/devcontainer.json in $top - run 'git-devcon init'"
   [ -z "$(git -C "$top" status --porcelain --untracked-files=all -- .devcon)" ] \
     || die ".devcon/ has uncommitted changes; the container uses committed config only: review, commit, run again"
+  local ps want fix
+  ps=$(grep -E '"postStartCommand"[[:space:]]*:' "$c/devcontainer.json" || true)
+  want=$(post_start_cmd "$c/allowlist.txt")
+  fix="set \"postStartCommand\": \"$want\" in .devcon/devcontainer.json, commit, then: git-devcon down --rm && git-devcon run"
+  case "$ps" in *"$REF_FW"*) ;; *) die "postStartCommand does not run the reference firewall ($REF_FW; config from git-devcon < 0.7?): $fix";; esac
+  if [ "$(allowlist_count "$FWDIR/allowlist.txt" "$c/allowlist.txt")" -gt 0 ]; then
+    case "$ps" in *"$ADD_FW"*) ;; *) die "the allowlist has entries but postStartCommand does not apply them: $fix";; esac
+  fi
+}
+
+# The firewall is set up by postStartCommand; git-devcon only checks the result
+# (read-only: iptables -S as root, curl as the container user, short timeouts).
+# Sets FW_PROBLEMS and fails if anything is wrong.
+fw_check() {
+  local id=$1 r p=""
+  r=$(docker exec -u root "$id" iptables -S 2>/dev/null) || p="$p; cannot read iptables"
+  printf '%s\n' "$r" | grep -qx -- '-P OUTPUT DROP' || p="$p; OUTPUT policy is not DROP"
+  printf '%s\n' "$r" | grep -q -- '^-A OUTPUT .*ESTABLISHED' || p="$p; no OUTPUT rule for ESTABLISHED"
+  printf '%s\n' "$r" | grep -q -- '^-A OUTPUT .*--match-set allowed-domains dst' || p="$p; no OUTPUT rule for ipset allowed-domains"
+  docker exec -u node "$id" curl -s -o /dev/null --connect-timeout 3 --max-time 8 https://api.anthropic.com >/dev/null 2>&1 \
+    || p="$p; api.anthropic.com unreachable"
+  docker exec -u node "$id" curl -s -o /dev/null --connect-timeout 3 --max-time 5 https://example.com >/dev/null 2>&1 \
+    && p="$p; example.com reachable"
+  FW_PROBLEMS=${p#; }
+  [ -z "$p" ]
+}
+running_container() { project_containers -q --filter status=running | head -n 1; }
+stop_running() {
+  local ids
+  ids=$(project_containers -q --filter status=running 2>/dev/null || true)
+  # shellcheck disable=SC2086 # one id per word
+  [ -z "$ids" ] || docker stop $ids >/dev/null 2>&1 || true
 }
 
 # per project: env for ${localEnv:...} in .devcon/devcontainer.json, and the
@@ -280,7 +311,8 @@ write_project_config() {
 # Extra domains the agent's container may reach: one exact host name per line,
 # no wildcards or IPs. Already open in the reference firewall: GitHub,
 # registry.npmjs.org, api.anthropic.com, sentry.io, statsig.com, VS Code marketplace.
-# Commit, then `git devcon run` applies it (no rebuild).
+# Applied when the container starts (no rebuild): commit, then git devcon down && git devcon run.
+# The first entry needs "&& sudo /usr/local/bin/devcon-firewall" in postStartCommand: run says so.
 # pypi.org
 # files.pythonhosted.org
 EOF
@@ -295,7 +327,7 @@ FROM ${DEVCON_BASE_IMAGE}
 # USER node
 EOF
   fi
-  if [ ! -f "$c/devcontainer.json" ]; then made="$made devcontainer.json"; cat > "$c/devcontainer.json" <<'EOF'
+  if [ ! -f "$c/devcontainer.json" ]; then made="$made devcontainer.json"; { cat <<'EOF'
 {
   "name": "git-devcon ${localEnv:DEVCON_NAME}",
   "build": {
@@ -322,10 +354,13 @@ EOF
   ],
   "workspaceMount": "source=${localEnv:DEVCON_CLONE},target=/workspace/${localEnv:DEVCON_NAME},type=bind",
   "workspaceFolder": "/workspace/${localEnv:DEVCON_NAME}",
-  "postStartCommand": "sudo /usr/local/bin/devcon-firewall",
+EOF
+    printf '  "postStartCommand": "%s",\n' "$(post_start_cmd "$c/allowlist.txt")"
+    cat <<'EOF'
   "waitFor": "postStartCommand"
 }
 EOF
+    } > "$c/devcontainer.json"
   fi
   if [ -n "$made" ]; then
     info "wrote .devcon/:$made  - review, then: git add .devcon && git commit -m 'git-devcon config'"
@@ -488,13 +523,17 @@ cmd_review() {
 cmd_run() {
   need git; need docker; need devcontainer; layout; repo_context; need_clone; config_ready
   write_agent_helper; write_workspace_notes; cmd_out; ensure_base; dc_setup
-  local log="$META/$name.firewall.log"
-  devcontainer up "${DC[@]}" "${DC_ENV[@]}" >/dev/null || die "devcontainer up failed for '$name'"
-  # applied on every run, so allowlist changes need no rebuild or restart
-  if ! devcontainer exec "${DC[@]}" sudo -n /usr/local/bin/devcon-firewall >"$log" 2>&1 \
-     || ! devcontainer exec "${DC[@]}" test -f /run/devcon-firewall.ok >/dev/null 2>&1; then
-    tail -n 15 "$log" >&2
-    die "firewall setup failed: agent NOT started, container network locked down. Fix .devcon/allowlist.txt or $FWDIR/allowlist.txt, commit, run again"
+  local id again="recreate the container: git-devcon down --rm && git-devcon run"
+  # postStartCommand (reference firewall + allowlist step) runs when up starts the container
+  if ! devcontainer up "${DC[@]}" "${DC_ENV[@]}" >/dev/null; then
+    stop_running
+    die "devcontainer up failed for '$name' (build, or postStartCommand: firewall / allowlist, see above): agent NOT started, container stopped. Fix it, then $again"
+  fi
+  id=$(running_container || true)
+  [ -n "$id" ] || die "no running container for '$name' after devcontainer up"
+  if ! fw_check "$id"; then
+    docker stop "$id" >/dev/null 2>&1 || true
+    die "firewall check failed: $FW_PROBLEMS. Agent NOT started, container stopped. To $again"
   fi
   devcontainer exec "${DC[@]}" "${DC_ENV[@]}" bash -lc "cd '/workspace/$name' && devcon pull" \
     || warn "devcon pull failed (conflict?) - the agent can resolve it"
@@ -502,9 +541,11 @@ cmd_run() {
 }
 
 cmd_shell() {
-  need devcontainer; layout; repo_context; need_clone; dc_setup
-  devcontainer exec "${DC[@]}" test -f /run/devcon-firewall.ok >/dev/null 2>&1 \
-    || warn "firewall marker missing in '$name' (container not started by 'git-devcon run', or firewall failed)"
+  need docker; need devcontainer; layout; repo_context; need_clone; dc_setup
+  local id
+  id=$(running_container || true)
+  if [ -z "$id" ]; then warn "no running container for '$name' (start it with 'git-devcon run')"
+  elif ! fw_check "$id"; then warn "firewall check failed in '$name': $FW_PROBLEMS"; fi
   devcontainer exec "${DC[@]}" "${DC_ENV[@]}" bash -lc "cd '/workspace/$name' && exec bash -l"
 }
 
@@ -613,8 +654,14 @@ cmd_selftest() {
   check ".devcon: config and allowlists mounted read-only" sh -c "grep -q 'target=/devcon/config,type=bind,readonly' '$P/.devcon/devcontainer.json' && grep -q 'target=/devcon/base,type=bind,readonly' '$P/.devcon/devcontainer.json'"
   check ".devcon: workspace = agent clone via DEVCON_CLONE" grep -qF '"workspaceMount": "source=${localEnv:DEVCON_CLONE}' "$P/.devcon/devcontainer.json"
   check ".devcon: Dockerfile builds FROM the base image" grep -qxF 'FROM ${DEVCON_BASE_IMAGE}' "$P/.devcon/Dockerfile"
+  PSR='  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh",'
+  PSA='  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh && sudo /usr/local/bin/devcon-firewall",'
+  check ".devcon: empty allowlist -> postStartCommand = reference firewall only" grep -qxF "$PSR" "$P/.devcon/devcontainer.json"
+  check ".devcon: reference firewall started once (no second init-firewall.sh)" test "$(grep -c 'init-firewall' "$P/.devcon/devcontainer.json")" = 1
   echo 'pypi.org' >> "$P/.devcon/allowlist.txt"; al init >/dev/null 2>&1
-  check "init keeps the owner's .devcon edits" grep -qx 'pypi.org' "$P/.devcon/allowlist.txt"
+  check "init keeps the owner's .devcon edits" sh -c "grep -qx 'pypi.org' '$P/.devcon/allowlist.txt' && grep -qxF '$PSR' '$P/.devcon/devcontainer.json'"
+  rm "$P/.devcon/devcontainer.json"; al init >/dev/null 2>&1
+  check ".devcon: allowlist entries -> '&& devcon-firewall' step" grep -qxF "$PSA" "$P/.devcon/devcontainer.json"
   git -C "$P" add .devcon; git -C "$P" commit -qm devcon; al out >/dev/null 2>&1
   check "agent pull"                     agent pull
   mkdir -p "$C/.vscode"; echo '{}' > "$C/.vscode/tasks.json"; echo x > "$C/code.txt"
@@ -672,13 +719,26 @@ cmd_selftest() {
 #!/bin/sh
 { printf 'devcontainer'; for a in "$@"; do printf ' [%s]' "$a"; done; printf '\n'
   echo "env CONFIG=$DEVCON_CONFIG_DIR CLONE=$DEVCON_CLONE IMAGE=$DEVCON_BASE_IMAGE VOL=$DEVCON_CLAUDE_VOLUME INBOX=$DEVCON_INBOX"; } >> "$DCLOG"
-case "$*" in *devcon-firewall*) exit "${STUB_FW_RC:-0}";; esac
+[ "$1" = up ] && exit "${STUB_UP_RC:-0}"
 exit 0
 STUB
   cat > "$T/dcbin/docker" <<'STUB'
 #!/bin/sh
 echo "docker $*" >> "$DCLOG"
-case "$1" in image) exit "${STUB_IMAGE_RC:-0}";; ps) echo c0ffee;; esac
+# STUB_FW: ok = reference firewall in place; open = no rules (e.g. docker restart without
+# postStartCommand); dead = rules in place, but api.anthropic.com unreachable
+fw=${STUB_FW:-ok}
+case "$1" in
+  image) exit "${STUB_IMAGE_RC:-0}";;
+  ps) echo c0ffee;;
+  exec) case "$*" in
+    *iptables*) if [ "$fw" = open ]; then printf '%s\n' '-P INPUT ACCEPT' '-P OUTPUT ACCEPT'
+                else printf '%s\n' '-P INPUT DROP' '-P FORWARD DROP' '-P OUTPUT DROP' '-A OUTPUT -o lo -j ACCEPT' \
+                  '-A OUTPUT -m state --state RELATED,ESTABLISHED -j ACCEPT' '-A OUTPUT -m set --match-set allowed-domains dst -j ACCEPT'; fi;;
+    *api.anthropic.com*) [ "$fw" != dead ]; exit;;
+    *example.com*) [ "$fw" = open ]; exit;;
+  esac;;
+esac
 exit 0
 STUB
   chmod +x "$T/dcbin"/*
@@ -694,14 +754,36 @@ STUB
   check "run: base image of this version" grep -qF "IMAGE=git-devcon-base:$VERSION-v0" "$DCLOG"
   check "run: per-project login volume by default" grep -qF 'VOL=git-devcon-claude-proj ' "$DCLOG"
   check "run: per-project inbox" grep -qF "INBOX=$IN" "$DCLOG"
-  check "run: firewall applied before the agent" sh -c "f=\$(grep -n 'devcon-firewall' '$DCLOG' | head -1 | cut -d: -f1); a=\$(grep -n 'exec claude' '$DCLOG' | cut -d: -f1); test -n \"\$f\" -a -n \"\$a\" && test \"\$f\" -lt \"\$a\""
+  checkno "run: does not start the firewall itself (postStartCommand does, once)" grep -qE 'init-firewall|devcon-firewall' "$DCLOG"
+  check "run: firewall checked before the agent" sh -c "f=\$(grep -n 'exec -u root c0ffee iptables -S' '$DCLOG' | head -1 | cut -d: -f1); a=\$(grep -n 'exec claude' '$DCLOG' | cut -d: -f1); test -n \"\$f\" -a -n \"\$a\" && test \"\$f\" -lt \"\$a\""
+  check "run: check probes api.anthropic.com and example.com with short timeouts" sh -c "grep -qF -- '--connect-timeout 3 --max-time 8 https://api.anthropic.com' '$DCLOG' && grep -qF -- '--connect-timeout 3 --max-time 5 https://example.com' '$DCLOG'"
+  rm -f "$DCLOG"; check "run on a running container: check only, firewall untouched" alr run
+  checkno "run again: no iptables change" grep -qE 'init-firewall|devcon-firewall|iptables -[FPAX]' "$DCLOG"
   rm -f "$DCLOG"; check "run: DEVCON_LOGIN=shared" env DEVCON_LOGIN=shared bash -c "cd '$P' && PATH='$T/dcbin':\$PATH bash '$SELF' run"
   check "run: shared login volume" grep -qF 'VOL=git-devcon-claude ' "$DCLOG"
   rm -f "$DCLOG"; STUB_IMAGE_RC=1 alr run >/dev/null 2>&1
   check "run: builds reference, then base from the overlay" sh -c "grep -qF 'docker build -t git-devcon-ref:v0' '$DCLOG' && grep -qF 'git-devcon-base:$VERSION-v0 --build-arg DEVCON_REF_IMAGE=git-devcon-ref:v0 $T/devcon/overlay' '$DCLOG'"
-  rm -f "$DCLOG"
-  checkno "run fails when the firewall fails" env STUB_FW_RC=1 bash -c "cd '$P' && PATH='$T/dcbin':\$PATH bash '$SELF' run"
-  checkno "run: agent NOT started after firewall failure" grep -q 'exec claude' "$DCLOG"
+  local fwcase fwwant
+  for fwcase in "STUB_UP_RC=1:postStartCommand" "STUB_FW=open:OUTPUT policy is not DROP" "STUB_FW=dead:api.anthropic.com unreachable"; do
+    fwwant=${fwcase#*:}; rm -f "$DCLOG"
+    RO=$(env "${fwcase%%:*}" bash -c "cd '$P' && PATH='$T/dcbin':\$PATH bash '$SELF' run" 2>&1)
+    if [ $? -ne 0 ] && printf '%s\n' "$RO" | grep -qF "$fwwant" && printf '%s\n' "$RO" | grep -qF 'down --rm && git-devcon run'; then
+      ok "run (${fwcase%%:*}): fails, names '$fwwant', suggests recreating"; else bad "run (${fwcase%%:*}) error"; fi
+    checkno "run (${fwcase%%:*}): agent NOT started" grep -q 'exec claude' "$DCLOG"
+    check "run (${fwcase%%:*}): container stopped" grep -qx 'docker stop c0ffee' "$DCLOG"
+  done
+  RO=$(STUB_FW=open alr shell 2>&1)
+  if printf '%s\n' "$RO" | grep -qF 'firewall check failed'; then ok "shell warns when the firewall check fails"; else bad "shell firewall warning"; fi
+  cp "$P/.devcon/devcontainer.json" "$T/dj.ok"
+  sed 's|"postStartCommand": ".*"|"postStartCommand": "sudo /usr/local/bin/devcon-firewall"|' "$T/dj.ok" > "$P/.devcon/devcontainer.json"
+  git -C "$P" commit -qam 'v0.6 config'; rm -f "$DCLOG"; RO=$(alr run 2>&1)
+  if printf '%s\n' "$RO" | grep -qF 'does not run the reference firewall' && ! grep -q 'devcontainer \[up\]' "$DCLOG" 2>/dev/null; then
+    ok "run refuses a 0.6 postStartCommand (no reference firewall)"; else bad "run with a 0.6 postStartCommand"; fi
+  sed 's|"postStartCommand": ".*"|"postStartCommand": "sudo /usr/local/bin/init-firewall.sh"|' "$T/dj.ok" > "$P/.devcon/devcontainer.json"
+  git -C "$P" commit -qam 'no step'; RO=$(alr run 2>&1)
+  if printf '%s\n' "$RO" | grep -qF 'allowlist has entries but postStartCommand does not apply them'; then
+    ok "run refuses allowlist entries without the '&& devcon-firewall' step"; else bad "run without the allowlist step"; fi
+  cp "$T/dj.ok" "$P/.devcon/devcontainer.json"; git -C "$P" commit -qam 'step back'
   agent pull >/dev/null 2>&1
   echo 'evil.example' >> "$C/.devcon/allowlist.txt"; echo '{"runArgs":["--privileged"]}' > "$C/.devcon/devcontainer.json"
   rm -f "$DCLOG"; alr run >/dev/null 2>&1
@@ -716,11 +798,11 @@ STUB
   RO=$(al in 2>&1); rm -f "$OUT/proj.bundle"; mv "$T/saved.bundle" "$OUT/proj.bundle"
   if printf '%s\n' "$RO" | grep -q 'symlink'; then ok "in refuses a symlinked bundle"; else bad "in refuses a symlinked bundle"; fi
 
-  info "-- firewall overlay"
+  info "-- firewall overlay (allowlist step)"
   local FW="$T/fw" FB="$T/fwbin"
   mkdir -p "$FW" "$FB"; write_overlay "$T/overlay"
   printf '#!/bin/sh\necho "iptables $*" >> "%s/log"\n' "$FW" > "$FB/iptables"
-  printf '#!/bin/sh\necho "ipset $*" >> "%s/log"\n' "$FW" > "$FB/ipset"
+  printf '#!/bin/sh\necho "ipset $*" >> "%s/log"\ncase "$*" in "-n list"*) exit ${IPSET_RC:-0};; esac\n' "$FW" > "$FB/ipset"
   cat > "$FB/dig" <<'STUB'
 #!/bin/sh
 case "$4" in
@@ -729,28 +811,30 @@ case "$4" in
   *) exit 9;;
 esac
 STUB
-  printf '#!/bin/sh\necho ref >> "%s/log"\nexit ${REF_RC:-0}\n' "$FW" > "$FB/ref"
   chmod +x "$FB"/*
-  fw() { rm -f "$FW/log" "$FW/ok"; env PATH="$FB:$PATH" SUDO_USER= DEVCON_FW_TEST=1 DEVCON_FW_REF="$FB/ref" \
-           DEVCON_FW_LISTS="$FW/base.txt $FW/proj.txt" DEVCON_FW_OK="$FW/ok" "$@" bash "$T/overlay/devcon-firewall"; }
+  fw() { rm -f "$FW/log"; env PATH="$FB:$PATH" SUDO_USER= DEVCON_FW_TEST=1 \
+           DEVCON_FW_LISTS="$FW/base.txt $FW/proj.txt" "$@" bash "$T/overlay/devcon-firewall"; }
   printf 'pypi.org   # python\n' > "$FW/base.txt"
   printf '# comment\n\nfiles.pythonhosted.org\r\naws.amazon.com' > "$FW/proj.txt"
   check "firewall: allowlists applied"   fw
-  check "firewall: marker written"       test -f "$FW/ok"
-  check "firewall: reference runs first" test "$(head -1 "$FW/log")" = ref
+  checkno "firewall: never touches iptables (no flush, no policy)" grep -q '^iptables' "$FW/log"
+  check "firewall: does not run the reference script" sh -c "! grep -v '^#' '$T/overlay/devcon-firewall' | grep -q '/usr/local/bin/init-firewall'"
+  check "firewall: only checks and adds to the reference ipset" sh -c "! grep -v -e '^ipset -n list allowed-domains\$' -e '^ipset -exist add allowed-domains ' '$FW/log' | grep -q ."
   check "firewall: shared CDN IP added twice with -exist" test "$(grep -c '^ipset -exist add allowed-domains 151.101.0.223$' "$FW/log")" = 2
   check "firewall: CNAME target IP added" grep -qx 'ipset -exist add allowed-domains 18.0.0.1' "$FW/log"
+  cp "$FW/log" "$FW/log1"; fw >/dev/null 2>&1
+  check "firewall: second run in a row = same calls (idempotent)" cmp -s "$FW/log" "$FW/log1"
+  checkno "firewall: fails without the reference ipset" fw IPSET_RC=1
+  checkno "firewall: no reference ipset -> nothing added" grep -q 'add' "$FW/log"
   local bad_line
   for bad_line in '*.evil.example' '1.2.3.4' 'nx.example' 'a.example/../x'; do
     printf 'pypi.org\n%s\n' "$bad_line" > "$FW/proj.txt"
     checkno "firewall: rejects '$bad_line'" fw
-    check "firewall: '$bad_line' -> locked down, no marker" sh -c "grep -qx 'iptables -P OUTPUT DROP' '$FW/log' && test ! -e '$FW/ok'"
+    checkno "firewall: '$bad_line' -> no iptables change" grep -q '^iptables' "$FW/log"
   done
   printf 'pypi.org\n' > "$FW/proj.txt"
-  checkno "firewall: reference failure fails" fw REF_RC=1
-  check "firewall: reference failure -> locked down, nothing added" sh -c "grep -qx 'iptables -P OUTPUT DROP' '$FW/log' && ! grep -q '^ipset' '$FW/log' && test ! -e '$FW/ok'"
   fw SUDO_USER=agent >/dev/null 2>&1
-  check "firewall: test hook ignored under sudo" sh -c "! grep -q '^ref' '$FW/log' 2>/dev/null && test ! -e '$FW/ok'"
+  check "firewall: test hook ignored under sudo" sh -c "! grep -q 'add' '$FW/log' 2>/dev/null"
   check "overlay: sudoers allows the script without arguments only" grep -qF '/usr/local/bin/devcon-firewall ""' "$T/overlay/Dockerfile"
 
   info "-- hostile agent clone"
