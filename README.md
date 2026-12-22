@@ -3,8 +3,8 @@
 Run a coding agent (Claude Code) in a devcontainer on a **clone** of your repo, and exchange work
 with it through **bundle files**. The host never runs git inside anything the agent can write to.
 
-Why: any host-side `git` command in an agent-writable repo executes its `.git/config` and
-`.git/hooks` (core.fsmonitor, pager, hooksPath, aliases, ...). See [CVE-2026-26268](https://nvd.nist.gov/vuln/detail/CVE-2026-26268) (Cursor) and
+Why: a host-side `git` command in an agent-writable repo can execute code from its `.git/config`
+and hooks (core.fsmonitor on `status`, pager on `log`, hooks on `commit`, ...). See [CVE-2026-26268](https://nvd.nist.gov/vuln/detail/CVE-2026-26268) (Cursor) and
 ["Devcontainer Git Hooks Security"](https://milanjovanovic.tech/blog/devcontainer-git-hooks-escape) (milanjovanovic.tech). A read-only mount over `.git/hooks` does
 not help: the agent can rename `.git` and recreate it (verified experimentally).
 
@@ -12,7 +12,7 @@ not help: the agent can rename `.git` and recreate it (verified experimentally).
 Needs bash (3.2 is enough) and git; for the container: docker and the
 [devcontainer CLI](https://github.com/devcontainers/cli).
 
-    git clone <this repo> && cd git-devcon
+    git clone https://github.com/ice-8/git-devcon && cd git-devcon
     ./install.sh             # copies to ~/.local/share/git-devcon, links ~/.local/bin/git-devcon
     git devcon selftest      # no docker needed
 
@@ -122,9 +122,8 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 | `.github/workflows/ci.yml` | shellcheck, and `selftest` on Linux and on macOS with the stock bash 3.2 |
 
 ## Limitations
-- `run` with per-project containers is untested with a real Docker: `selftest` drives it through
-  docker/devcontainer stubs. The earlier single-container layout was seen working on macOS + Lima
-  (virtiofs, uid 1000). Linux hosts with uid != 1000 are untested.
+- Tested on macOS + Colima (Lima, virtiofs, uid 1000) with v0.8.3: per-project container, firewall
+  check, agent, `in`/`out`. Linux hosts with uid != 1000 are untested.
 - `selftest`: 122 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
   iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments and the firewall check
   against stubbed states). No docker needed; the reference `init-firewall.sh` itself is not exercised.

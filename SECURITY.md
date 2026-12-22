@@ -3,8 +3,8 @@
 git-devcon is a security boundary between your host and a coding agent, so a hole in it matters.
 
 ## Reporting a vulnerability
-Please report privately through GitHub: the **Security** tab of this repository, then
-**Report a vulnerability**. Do not open a public issue for it.
+Please report privately through GitHub: <https://github.com/ice-8/git-devcon/security/advisories/new>
+(the **Security** tab, then **Report a vulnerability**). Do not open a public issue for it.
 
 Useful to include: the git-devcon version (`git devcon --version`), host OS, git and docker versions,
 and the steps or the bundle/clone that shows the problem. In scope: anything that lets the agent run

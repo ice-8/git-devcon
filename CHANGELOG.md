@@ -2,6 +2,10 @@
 
 What changed for the user, newest first.
 
+## v0.8.3
+- README: Limitations say where `run` was tested for real (macOS + Colima, v0.8.3); the "Why" paragraph states the risk precisely (which git commands run which code).
+- README and SECURITY.md: the repository URL (https://github.com/ice-8/git-devcon) for cloning and private vulnerability reports.
+
 ## v0.8.2
 - Fixed `selftest` on macOS: it compared paths through the /var -> /private/var symlink (4 false failures).
 - Fixed shellcheck findings (CI was red): selftest body in a function, `info` lists clones without `ls | grep`, install.sh guards its `rm -rf`.
