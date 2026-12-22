@@ -4,6 +4,8 @@ selftest_main() {
   set +e
   need git
   T=$(mktemp -d "${TMPDIR:-/tmp}/devcon-selftest.XXXXXX") && [ -d "$T" ] || die "mktemp failed (check TMPDIR)"
+  # physical path: git-devcon resolves paths with pwd -P (macOS: /var/folders -> /private/var/folders)
+  T=$(cd "$T" && pwd -P)
   trap 'rm -rf "$T"' EXIT
   export HOME="$T/home" XDG_CONFIG_HOME="$T/xdg" DEVCON_HOME="$T/devcon" TMPDIR="$T"
   mkdir -p "$HOME"

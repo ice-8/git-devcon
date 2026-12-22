@@ -3,6 +3,7 @@
 What changed for the user, newest first.
 
 ## v0.8.2
+- Fixed `selftest` on macOS: it compared paths through the /var -> /private/var symlink (4 false failures).
 - Fixed shellcheck findings (CI was red): selftest body in a function, `info` lists clones without `ls | grep`, install.sh guards its `rm -rf`.
 
 ## v0.8.1
