@@ -2,6 +2,10 @@
 
 What changed for the user, newest first.
 
+## v0.9.2
+- README, Limitations: the end-to-end test (macOS + Colima) no longer names a version; it says what CI
+  covers (`shellcheck`, `selftest` on Linux and macOS, no container) and that Linux hosts are untested end to end.
+
 ## v0.9.1
 - Fixed: after `./install.sh` or a second `run` with the container still there, `devcon` inside the
   container failed with "no such file or directory" (seen on macOS + Colima). The helper was replaced
