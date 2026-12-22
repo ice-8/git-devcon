@@ -4,8 +4,8 @@ Run a coding agent (Claude Code) in a devcontainer on a **clone** of your repo, 
 with it through **bundle files**. The host never runs git inside anything the agent can write to.
 
 Why: any host-side `git` command in an agent-writable repo executes its `.git/config` and
-`.git/hooks` (core.fsmonitor, pager, hooksPath, aliases, ...). See CVE-2026-26268 (Cursor) and
-"Devcontainer Git Hooks Security" (milanjovanovic.tech). A read-only mount over `.git/hooks` does
+`.git/hooks` (core.fsmonitor, pager, hooksPath, aliases, ...). See [CVE-2026-26268](https://nvd.nist.gov/vuln/detail/CVE-2026-26268) (Cursor) and
+["Devcontainer Git Hooks Security"](https://milanjovanovic.tech/blog/devcontainer-git-hooks-escape) (milanjovanovic.tech). A read-only mount over `.git/hooks` does
 not help: the agent can rename `.git` and recreate it (verified experimentally).
 
 ## Install
@@ -21,7 +21,7 @@ Needs bash (3.2 is enough) and git; for the container: docker and the
     git devcon init          # once: agent clone + .devcon/ (container config) in your repo
     git add .devcon && git commit -m 'git-devcon config'
     git devcon run           # container, firewall check, agent; the agent ends with `devcon push`
-    git devcon in            # checks the agent's commits, puts them in your working tree uncommitted
+    git devcon in            # checks the agent's commits, stages them (git diff --cached), no commit
     git commit --no-edit     # accept (or: git merge --abort)
     git devcon out           # publish the new main for the agent
 
@@ -32,7 +32,7 @@ Needs bash (3.2 is enough) and git; for the container: docker and the
 - Work crosses only as bundle files: `out` puts your `main` in the inbox, the agent's `devcon push`
   puts `agent/work` in the outbox.
 - `in` unpacks the bundle into a throw-away repo with strict fsck, scans the diff for risky files and
-  stops on findings, then merges into your working tree without committing.
+  stops on findings, then merges without committing: the changes are staged, see them with `git diff --cached`.
 
 Diagrams of the whole cycle and the container lifecycle: [docs/diagrams.md](docs/diagrams.md).
 Container setup and the full threat table: [docs/design.md](docs/design.md).
@@ -44,7 +44,7 @@ Container setup and the full threat table: [docs/design.md](docs/design.md).
 | `run` | publish `main`, start this project's container, check the firewall, `devcon pull`, start the agent |
 | `shell` | bash inside this project's container |
 | `down [--rm]` | stop this project's container (`--rm`: also remove it; volumes are kept) |
-| `in [--accept-risky]` | take the agent's bundle and put its changes in your working tree, uncommitted |
+| `in [--accept-risky]` | take the agent's bundle and stage its changes without committing (`git diff --cached`) |
 | `review` | commits, stat, risk scan, container config diff, full diff of the last bundle |
 | `out` | publish `main` for the agent (after you commit) |
 | `info` | paths, images, this project's container, how to enter or stop it, pending bundles |
@@ -118,12 +118,14 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 | `lib/template/` | files `init` writes: `.devcon/`, the agent's workspace notes, the global allowlist |
 | `test/selftest.sh` | `git-devcon selftest` |
 | `docs/` | diagrams, design, demo recording script |
+| `.devcon/` | this repo's own git-devcon config: git-devcon is developed with git-devcon (not used by the tool) |
+| `.github/workflows/ci.yml` | shellcheck, and `selftest` on Linux and on macOS with the stock bash 3.2 |
 
 ## Limitations
 - `run` with per-project containers is untested with a real Docker: `selftest` drives it through
   docker/devcontainer stubs. The earlier single-container layout was seen working on macOS + Lima
   (virtiofs, uid 1000). Linux hosts with uid != 1000 are untested.
-- `selftest`: 121 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
+- `selftest`: 122 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
   iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments and the firewall check
   against stubbed states). No docker needed; the reference `init-firewall.sh` itself is not exercised.
 - The firewall allows the IPs resolved when the container starts (as the reference does): a domain
@@ -131,3 +133,9 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 - How fast a broken reference firewall fails is up to `init-firewall.sh`: its `curl` to
   api.github.com/meta has no timeout of its own.
 - Risk scan is a heuristic, not a substitute for reading the diff.
+
+## Security
+Report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+
+## License
+MIT, see [LICENSE](LICENSE).

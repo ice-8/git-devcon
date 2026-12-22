@@ -45,7 +45,7 @@ sequenceDiagram
     alt bundle rejected or BLOCK findings
         H-->>You: nothing applied (after review: in --accept-risky for findings)
     else clean or accepted
-        H->>You: changes in your working tree, uncommitted
+        H->>You: changes staged, uncommitted (git diff --cached)
         You->>You: git commit --no-edit, or git merge --abort
     end
 

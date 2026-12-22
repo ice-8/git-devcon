@@ -60,8 +60,9 @@ checkno "in refuses to apply risky change" al in
 check "risky change not on disk"       test ! -e "$P/code.txt"
 RV=$(al review 2>&1)
 if printf '%s\n' "$RV" | grep -q 'BLOCK path     .vscode/tasks.json'; then ok "review flags .vscode"; else bad "review flags .vscode"; fi
-check "in --accept-risky"              al in --accept-risky
+IA=$(al in --accept-risky 2>&1); check "in --accept-risky" test $? -eq 0
 check "host has agent file"            test -f "$P/code.txt"
+if printf '%s\n' "$IA" | grep -qF 'git diff --cached'; then ok "in says the changes are staged (git diff --cached)"; else bad "in staged hint"; fi
 check "in leaves changes uncommitted"  sh -c "git -C '$P' diff --cached --name-only | grep -qx code.txt"
 check "commit after review"            git -C "$P" commit -q --no-edit
 check "out"                            al out
