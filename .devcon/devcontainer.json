@@ -24,6 +24,6 @@
   ],
   "workspaceMount": "source=${localEnv:DEVCON_CLONE},target=/workspace/${localEnv:DEVCON_NAME},type=bind",
   "workspaceFolder": "/workspace/${localEnv:DEVCON_NAME}",
-  "postStartCommand": "sudo /usr/local/bin/devcon-firewall",
+  "postStartCommand": "sudo /usr/local/bin/init-firewall.sh",
   "waitFor": "postStartCommand"
 }
