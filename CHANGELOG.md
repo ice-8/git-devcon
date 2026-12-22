@@ -5,6 +5,9 @@ What changed for the user, newest first.
 ## v0.9.2
 - README, Limitations: the end-to-end test (macOS + Colima) no longer names a version; it says what CI
   covers (`shellcheck`, `selftest` on Linux and macOS, no container) and that Linux hosts are untested end to end.
+- docs/demo.tape: a new ~23 s demo, "attack, then defence": an agent's `core.fsmonitor` runs on `git status`
+  in its clone; `git devcon in` from your repo runs nothing of it and blocks `.vscode/tasks.json`. No docker
+  or network needed; records docs/demo.gif and docs/demo.mp4.
 
 ## v0.9.1
 - Fixed: after `./install.sh` or a second `run` with the container still there, `devcon` inside the
