@@ -7,7 +7,7 @@
 
 Output docs/demo.gif
 Output docs/demo.mp4
-Set Shell bash
+Set Shell zsh
 Set Theme "Dracula"
 Set FontSize 22
 Set Width 1000
@@ -22,7 +22,12 @@ Env GIT_COMMITTER_NAME "you"
 Env GIT_COMMITTER_EMAIL "you@example.com"
 
 Hide
-Type@1ms `set +H; export PS1='$ ' PATH="$PWD:$PATH"; D=/tmp/git-devcon-demo; A=$DEVCON_HOME/projects/myrepo`
+# a clean zsh (no ~/.zshrc: no theme, no autosuggestions in the frames); the prompt names the repo
+Type@1ms `export PATH="$PWD:$PATH"; exec zsh -f`
+Enter
+Type@1ms `setopt interactivecomments nobanghist promptsubst; D=/tmp/git-devcon-demo; A=$DEVCON_HOME/projects/myrepo`
+Enter
+Type@1ms `precmd() { case $PWD in $A) L="%F{red}agent's clone%f ";; $D/myrepo) L="%F{green}your repo%f ";; *) L=;; esac }; PROMPT='${L}%B$%b '`
 Enter
 # your repo
 Type@1ms `rm -rf $D && mkdir -p $D/myrepo $DEVCON_HOME/outbox/myrepo && cd $D/myrepo && git init -q -b main && echo '# myrepo' > README.md && git add . && git commit -qm init`
@@ -35,12 +40,10 @@ Enter
 Type@1ms `git add . && git commit -qm 'docs: how to run tests' && git bundle create -q $DEVCON_HOME/outbox/myrepo/myrepo.bundle main..agent/main`
 Enter
 # what the agent can write into its own .git/config: git runs this on every status (stderr, so it shows;
-# "; false" swallows the arguments git appends)
-Type@1ms `git config core.fsmonitor "echo '!!! code from the agent just ran on your host' >&2; false"`
+# "; false" swallows the arguments git appends). The \e[..m make the line red, in git config's output too.
+Type@1ms `git config core.fsmonitor $'echo \'\e[1;31m!!! code from the agent just ran on your host\e[0m\' >&2; false'`
 Enter
-Type@1ms "cd $D && clear"
-Enter
-Type@1ms "# the agent edited .git/config in its repo. what happens on your host?"
+Type@1ms `cd $D && clear && print -P '%F{yellow}# the agent edited .git/config in its repo. what happens on your host?%f'`
 Enter
 Sleep 300ms
 Show
@@ -58,9 +61,7 @@ Enter
 Sleep 3.5s
 
 Hide
-Type@1ms "clear"
-Enter
-Type@1ms "# with git-devcon the host never runs git where the agent writes"
+Type@1ms `cd $D && clear && print -P '%F{yellow}# with git-devcon the host never runs git where the agent writes%f'`
 Enter
 Sleep 300ms
 Show
