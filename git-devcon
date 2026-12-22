@@ -358,10 +358,12 @@ cmd_in() {
     exit 3
   fi
   if git merge-base --is-ancestor "$ref" HEAD; then info "nothing new from the agent"; return 0; fi
-  # --no-commit: changes land in the working tree/index for review in your IDE
+  # --no-commit: a merge puts its result in the index, so the changes are staged:
+  # git diff --cached (not git diff), or the staged changes in your IDE
   git merge --no-ff --no-commit -m "Merge agent work from git-devcon ($name)" "$ref" || true
   git rev-parse -q --verify MERGE_HEAD >/dev/null || return 0
-  info "agent changes are in your working tree, uncommitted (git status / your IDE)."
+  git diff --cached --stat | tail -15
+  info "agent changes are STAGED, not committed: see them with git diff --cached (or your IDE's staged changes)."
   info "accept: git commit --no-edit, then git-devcon out      reject: git merge --abort"
 }
 
@@ -482,7 +484,7 @@ git-devcon $VERSION   (also: git devcon <cmd>)
   shell                bash inside this project's container
   down [--rm]          stop this project's container (--rm: also remove it; volumes are kept)
   in [--accept-risky]  take the agent's bundle (strict checks, risk scan) and put the changes in your
-                       working tree, uncommitted; then: git commit --no-edit  or  git merge --abort
+                       index, staged and uncommitted; then: git commit --no-edit  or  git merge --abort
   review               commits, stat, risk scan, container config diff, full diff
   out                  publish $DEVCON_BASE for the agent (after you commit)
   info                 paths, images, this project's container, how to enter/stop, pending bundles

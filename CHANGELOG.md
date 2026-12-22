@@ -5,6 +5,8 @@ What changed for the user, newest first.
 ## v0.8.1
 - MIT license.
 - CI: shellcheck, and `selftest` on Linux and macOS (stock bash 3.2).
+- `in` says that the agent's changes are staged (`git diff --cached`, not `git diff`) and prints their stat.
+- SECURITY.md: report vulnerabilities through GitHub private vulnerability reporting.
 - README: the repo's own `.devcon/` explained; links for the CVE and the article.
 
 ## v0.8 (breaking: reinstall)
