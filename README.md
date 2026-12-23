@@ -115,11 +115,18 @@ docker ps -aq --filter label=devcon.home="$HOME/.git-devcon" | xargs docker rm -
 docker volume ls -q | grep '^git-devcon-' | xargs docker volume rm
 # images: reference and base
 docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^git-devcon-(ref|base):' | xargs docker rmi
+# images: one per project, built by the devcontainer CLI as vsc-<name>-<hash>
+ls ~/.git-devcon/containers | tr A-Z a-z | while read -r n; do
+  docker images --format '{{.Repository}}' | grep -E "^vsc-$n-[0-9a-f]+(-uid)?$"
+done | xargs docker rmi
 # clones, inbox, outbox, vendored .devcontainer, global allowlist
 rm -rf ~/.git-devcon
 # the tool itself (install.sh)
 rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 ```
+
+If `~/.git-devcon` is already gone, find the per-project images with `docker images | grep '^vsc-'`
+and remove those named after your projects (VS Code Dev Containers uses the same `vsc-` prefix).
 
 `.devcon/` stays committed in your repo; for a first run from `init`, `git rm -r .devcon` and commit.
 
