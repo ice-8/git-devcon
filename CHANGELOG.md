@@ -2,6 +2,10 @@
 
 What changed for the user, newest first.
 
+## v0.10.2
+- README, Teardown: also removes the per-project images the devcontainer CLI builds
+  (`vsc-<name>-<hash>`), which the steps before left behind.
+
 ## v0.10.1
 - README: the demo GIF under the intro.
 
