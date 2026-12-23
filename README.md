@@ -8,6 +8,8 @@ and hooks (core.fsmonitor on `status`, pager on `log`, hooks on `commit`, ...). 
 ["Devcontainer Git Hooks Security"](https://milanjovanovic.tech/blog/devcontainer-git-hooks-escape) (milanjovanovic.tech). A read-only mount over `.git/hooks` does
 not help: the agent can rename `.git` and recreate it (verified experimentally).
 
+![git status in the agent's clone runs the agent's code; git devcon in from your repo runs nothing and stages the change](docs/demo.gif)
+
 ## Install
 Needs bash (3.2 is enough) and git; for the container: docker and the
 [devcontainer CLI](https://github.com/devcontainers/cli).
@@ -129,7 +131,7 @@ rm -rf ~/.local/bin/git-devcon ~/.local/share/git-devcon
 | `lib/overlay/` | image layer on top of the reference image: allowlist script, sudoers line |
 | `lib/template/` | files `init` writes: `.devcon/`, the agent's workspace notes, the global allowlist |
 | `test/selftest.sh` | `git-devcon selftest` |
-| `docs/` | diagrams, design, demo recording script |
+| `docs/` | diagrams, design, demo recording script (`demo.tape`) and its output (`demo.gif`, `demo.mp4`) |
 | `.devcon/` | this repo's own git-devcon config: git-devcon is developed with git-devcon (not used by the tool) |
 | `.github/workflows/ci.yml` | shellcheck, and `selftest` on Linux and on macOS with the stock bash 3.2 |
 
