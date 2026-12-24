@@ -41,6 +41,7 @@ selftest_main() {
   check "init wrote .devcon/ in the owner repo" test -f "$P/.devcon/allowlist.txt" -a -f "$P/.devcon/Dockerfile" -a -f "$P/.devcon/devcontainer.json"
   checkno ".devcon/ has no absolute host paths" grep -rqF "$T" "$P/.devcon"
   checkno "templates: no @PLACEHOLDER@ left" grep -rqE '@[A-Z_]+@' "$P/.devcon" "$T/devcon/projects/CLAUDE.md"
+  check "notes: agent asks for domains/packages via .devcon/" sh -c "grep -qF '.devcon/allowlist.txt' '$T/devcon/projects/CLAUDE.md' && grep -qF '.devcon/Dockerfile' '$T/devcon/projects/CLAUDE.md'"
   mkdir -p "$T/lnbin"; ln -s "$SELF" "$T/lnbin/git-devcon"
   check "works through a symlink in PATH (finds lib/)" sh -c "cd '$P' && '$T/lnbin/git-devcon' info"
   check ".devcon: config and allowlists mounted read-only" sh -c "grep -q 'target=/devcon/config,type=bind,readonly' '$P/.devcon/devcontainer.json' && grep -q 'target=/devcon/base,type=bind,readonly' '$P/.devcon/devcontainer.json'"

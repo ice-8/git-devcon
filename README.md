@@ -82,6 +82,8 @@ Inside the container the agent has `devcon pull` and `devcon push`.
 
 Per project, in `.devcon/` (committed; `run` refuses uncommitted changes): `allowlist.txt` (extra
 domains), `Dockerfile` (project packages), `devcontainer.json`. All projects: `~/.git-devcon/firewall/allowlist.txt`.
+The agent is told to ask for a missing domain or package by changing `.devcon/` in its clone: it reaches
+you as a blocking finding of `in`; after `in --accept-risky` and a commit, `down --rm` + `run` applies it.
 
 ## Threat model
 Assumes the agent may be hostile: prompt-injected, or simply wrong.
@@ -147,7 +149,7 @@ and remove those named after your projects (VS Code Dev Containers uses the same
   (Lima, virtiofs, uid 1000). Linux hosts are untested end to end; with uid != 1000 the agent likely
   cannot write its clone.
 - CI runs `shellcheck` and `selftest` on Linux and macOS (stock bash 3.2); no container there.
-- `selftest`: 140 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
+- `selftest`: 141 checks (git logic incl. hostile clone and bundles, allowlist script with stubbed
   iptables/ipset/dig, `.devcon/` generation, risk scan, run/shell/down arguments and the firewall check
   against stubbed states). No docker needed; the reference `init-firewall.sh` itself is not exercised.
 - The firewall allows the IPs resolved when the container starts (as the reference does): a domain
