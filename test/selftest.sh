@@ -41,6 +41,7 @@ selftest_main() {
   check "init wrote .devcon/ in the owner repo" test -f "$P/.devcon/allowlist.txt" -a -f "$P/.devcon/Dockerfile" -a -f "$P/.devcon/devcontainer.json"
   checkno ".devcon/ has no absolute host paths" grep -rqF "$T" "$P/.devcon"
   checkno "templates: no @PLACEHOLDER@ left" grep -rqE '@[A-Z_]+@' "$P/.devcon" "$T/devcon/projects/CLAUDE.md"
+  check "notes: agent asks for domains/packages via .devcon/" sh -c "grep -qF '.devcon/allowlist.txt' '$T/devcon/projects/CLAUDE.md' && grep -qF '.devcon/Dockerfile' '$T/devcon/projects/CLAUDE.md'"
   mkdir -p "$T/lnbin"; ln -s "$SELF" "$T/lnbin/git-devcon"
   check "works through a symlink in PATH (finds lib/)" sh -c "cd '$P' && '$T/lnbin/git-devcon' info"
   check ".devcon: config and allowlists mounted read-only" sh -c "grep -q 'target=/devcon/config,type=bind,readonly' '$P/.devcon/devcontainer.json' && grep -q 'target=/devcon/base,type=bind,readonly' '$P/.devcon/devcontainer.json'"
@@ -68,6 +69,8 @@ selftest_main() {
   check "risky change not on disk"       test ! -e "$P/code.txt"
   RV=$(al review 2>&1)
   if printf '%s\n' "$RV" | grep -q 'BLOCK path     .vscode/tasks.json'; then ok "review flags .vscode"; else bad "review flags .vscode"; fi
+  RV=$(al review code.txt 2>&1)
+  if printf '%s\n' "$RV" | grep -qx '+x' && ! printf '%s\n' "$RV" | grep -qE 'tasks.json|risk scan'; then ok "review <path>: only that file's diff"; else bad "review <path>: only that file's diff"; fi
   IA=$(al in --accept-risky 2>&1); check "in --accept-risky" test $? -eq 0
   check "host has agent file"            test -f "$P/code.txt"
   if printf '%s\n' "$IA" | grep -qF 'git diff --cached'; then ok "in says the changes are staged (git diff --cached)"; else bad "in staged hint"; fi
