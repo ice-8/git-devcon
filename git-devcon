@@ -398,6 +398,11 @@ cmd_review() {
   need git; layout; repo_context; branches
   local ref="refs/remotes/devcon/$work"
   git rev-parse --verify -q "$ref" >/dev/null || die "nothing to review - run 'git-devcon in'"
+  # with paths (relative to the current directory, as in git diff): only their diff
+  if [ $# -gt 0 ]; then
+    git diff --quiet "$base...$ref" -- "$@" && { info "no changes from the agent in: $*"; return 0; }
+    git diff "$base...$ref" -- "$@"; return
+  fi
   git log --oneline "$base..$ref"
   git diff --stat "$base...$ref"
   info "== risk scan"
@@ -515,7 +520,7 @@ git-devcon $VERSION   (also: git devcon <cmd>)
   down [--rm]          stop this project's container (--rm: also remove it; volumes are kept)
   in [--accept-risky]  take the agent's bundle (strict checks, risk scan) and put the changes in your
                        index, staged and uncommitted; then: git commit --no-edit  or  git merge --abort
-  review               commits, stat, risk scan, container config diff, full diff
+  review [path...]     commits, stat, risk scan, container config diff, full diff; with paths: only their diff
   out                  publish your current branch X for the agent (after you commit); it works on agent/X
   info                 paths, images, this project's container, how to enter/stop, pending bundles
   update-devcontainer  re-fetch .devcontainer from \$DEVCON_DC_REPO @ \$DEVCON_DC_TAG ($DEVCON_DC_TAG), rebuild base

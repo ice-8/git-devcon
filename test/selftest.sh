@@ -69,6 +69,8 @@ selftest_main() {
   check "risky change not on disk"       test ! -e "$P/code.txt"
   RV=$(al review 2>&1)
   if printf '%s\n' "$RV" | grep -q 'BLOCK path     .vscode/tasks.json'; then ok "review flags .vscode"; else bad "review flags .vscode"; fi
+  RV=$(al review code.txt 2>&1)
+  if printf '%s\n' "$RV" | grep -qx '+x' && ! printf '%s\n' "$RV" | grep -qE 'tasks.json|risk scan'; then ok "review <path>: only that file's diff"; else bad "review <path>: only that file's diff"; fi
   IA=$(al in --accept-risky 2>&1); check "in --accept-risky" test $? -eq 0
   check "host has agent file"            test -f "$P/code.txt"
   if printf '%s\n' "$IA" | grep -qF 'git diff --cached'; then ok "in says the changes are staged (git diff --cached)"; else bad "in staged hint"; fi

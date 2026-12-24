@@ -7,6 +7,8 @@ What changed for the user, newest first.
   adds it to `.devcon/allowlist.txt` / `.devcon/Dockerfile` in its clone and delivers that with
   `devcon push` instead of only reporting it. You get it as a blocking finding of `in`; accept with
   `in --accept-risky`, commit, then `git-devcon down --rm && git-devcon run`.
+- `review <path>...` shows only the diff of those files (paths as in `git diff`, relative to the
+  current directory); `review` alone is unchanged.
 
 ## v0.10.1
 - README: the demo GIF under the intro.
